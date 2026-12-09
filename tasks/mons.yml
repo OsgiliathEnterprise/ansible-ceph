@@ -1,0 +1,7 @@
+---
+- name: Monitors | prepare daemon configuration
+  ansible.builtin.import_tasks: daemon-prerequisites.yml
+
+- name: Monitors | deploy monitors
+  ansible.builtin.import_role:
+    name: ceph-mon

@@ -1,0 +1,7 @@
+---
+- name: Managers | prepare daemon configuration
+  ansible.builtin.import_tasks: daemon-prerequisites.yml
+
+- name: Managers | deploy managers
+  ansible.builtin.import_role:
+    name: ceph-mgr

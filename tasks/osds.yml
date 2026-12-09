@@ -1,0 +1,7 @@
+---
+- name: OSDs | prepare daemon configuration
+  ansible.builtin.import_tasks: daemon-prerequisites.yml
+
+- name: OSDs | deploy OSDs
+  ansible.builtin.import_role:
+    name: ceph-osd

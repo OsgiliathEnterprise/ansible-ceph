@@ -1,0 +1,8 @@
+---
+- name: Metadata servers | prepare daemon configuration
+  ansible.builtin.import_tasks: daemon-prerequisites.yml
+
+- name: Metadata servers | deploy metadata servers
+  ansible.builtin.import_role:
+    # Galaxy installs the pinned repository's ceph-mds role at this root.
+    name: ceph-ansible

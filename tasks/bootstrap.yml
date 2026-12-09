@@ -1,0 +1,49 @@
+---
+- name: Bootstrap | publish public network for Ceph hosts
+  ansible.builtin.set_fact:
+    public_network: "{{ ceph_public_network }}"
+
+- name: Bootstrap | install Podman before Ceph detects the container engine
+  ansible.builtin.package:
+    name: podman
+    state: present
+
+- name: Bootstrap | select the gateway address
+  ansible.builtin.set_fact:
+    radosgw_address: "{{ ceph_rgw_address }}"
+  when:
+    - inventory_hostname in groups.get(rgw_group_name | default('rgws'), [])
+    - radosgw_address | default('x.x.x.x') == 'x.x.x.x'
+    - radosgw_address_block | default('subnet') == 'subnet'
+    - radosgw_interface | default('interface') == 'interface'
+
+- name: Bootstrap | load Ceph defaults
+  ansible.builtin.import_role:
+    name: ceph-defaults
+
+- name: Bootstrap | gather Ceph facts
+  ansible.builtin.import_role:
+    name: ceph-facts
+
+- name: Bootstrap | verify cluster identity
+  ansible.builtin.import_tasks: validate-fsid.yml
+
+- name: Bootstrap | validate Ceph configuration
+  ansible.builtin.import_role:
+    name: ceph-validate
+
+- name: Bootstrap | configure infrastructure
+  ansible.builtin.import_role:
+    name: ceph-infra
+
+- name: Bootstrap | load Ceph handlers
+  ansible.builtin.import_role:
+    name: ceph-handler
+
+- name: Bootstrap | install container engine
+  ansible.builtin.import_role:
+    name: ceph-container-engine
+
+- name: Bootstrap | prepare Ceph container image
+  ansible.builtin.import_role:
+    name: ceph-container-common

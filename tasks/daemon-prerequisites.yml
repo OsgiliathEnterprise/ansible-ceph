@@ -1,0 +1,19 @@
+---
+- name: Daemon | load Ceph defaults
+  ansible.builtin.import_role:
+    name: ceph-defaults
+
+- name: Daemon | gather Ceph facts
+  ansible.builtin.import_role:
+    name: ceph-facts
+
+- name: Daemon | verify cluster identity
+  ansible.builtin.import_tasks: validate-fsid.yml
+
+- name: Daemon | load Ceph handlers
+  ansible.builtin.import_role:
+    name: ceph-handler
+
+- name: Daemon | configure Ceph
+  ansible.builtin.import_role:
+    name: ceph-config

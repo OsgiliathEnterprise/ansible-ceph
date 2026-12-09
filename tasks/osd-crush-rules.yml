@@ -1,0 +1,39 @@
+---
+- name: OSD CRUSH | require declarations from every OSD host
+  ansible.builtin.assert:
+    that:
+      - hostvars[item].ceph_osd_classes is defined
+    fail_msg: >-
+      OSD declarations for {{ item }} are unavailable. Run OSD translation
+      for every host in the OSD group before collecting CRUSH rules.
+  loop: "{{ groups[osd_group_name | default('osds')] | default([]) }}"
+
+- name: OSD CRUSH | initialize cluster device classes
+  ansible.builtin.set_fact:
+    ceph_cluster_osd_classes: []
+
+- name: OSD CRUSH | collect classes across OSD hosts
+  ansible.builtin.set_fact:
+    ceph_cluster_osd_classes: >-
+      {{ (ceph_cluster_osd_classes + hostvars[item].ceph_osd_classes)
+         | unique | list }}
+  loop: "{{ groups[osd_group_name | default('osds')] | default([]) }}"
+
+- name: OSD CRUSH | initialize generated rules
+  ansible.builtin.set_fact:
+    ceph_generated_crush_rules: []
+
+- name: OSD CRUSH | derive one rule for each device class
+  ansible.builtin.set_fact:
+    ceph_generated_crush_rules: >-
+      {{ ceph_generated_crush_rules + [{
+        'name': 'ceph-' ~ item, 'root': 'default', 'type': 'host',
+        'class': item, 'default': false
+      }] }}
+  loop: "{{ ceph_cluster_osd_classes | sort }}"
+
+- name: OSD CRUSH | configure class rules
+  ansible.builtin.set_fact:
+    crush_rule_config: true
+    crush_rules: "{{ crush_rules | default(ceph_generated_crush_rules) }}"
+  when: ceph_cluster_osd_classes | length > 0

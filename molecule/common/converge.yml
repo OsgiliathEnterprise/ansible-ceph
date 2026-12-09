@@ -1,0 +1,104 @@
+---
+- name: Converge
+  hosts: all
+  any_errors_fatal: true
+  vars:
+    standalone_role: false
+    manage_lvm: true
+    lvm_groups:
+      - vgname: ceph_osds
+        disks:
+          - "{{ ceph_test_osd_disk }}"
+        create: true
+        lvmetanames:
+          - lvname: osd_data
+            size: 8G
+            create: true
+            ceph_osd: true
+            ceph_class: hdd
+    ceph_s3_users:
+      - uid: ceph-test
+        display_name: Ceph test user
+    ceph_exports:
+      - type: s3
+        export_name: ceph-test
+        s3_user: ceph-test
+      - type: s3
+        export_name: ceph-test-prefix
+        parent_bucket: ceph-test
+        prefix: example
+        s3_user: ceph-test
+      - type: nfs
+        export_name: cephfs-test
+        backend: cephfs
+        pseudo_path: /cephfs-test
+      - type: nfs
+        export_name: rgw-test
+        backend: rgw
+        s3_bucket: ceph-test
+        pseudo_path: /rgw-test
+  roles:
+    - role: tcharl.ceph
+
+- name: Bootstrap Ceph hosts
+  hosts: ceph
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Run Ceph bootstrap
+      ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: bootstrap.yml
+
+- name: Deploy Ceph monitors
+  hosts: mons
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Run monitor phase
+      ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: mons.yml
+
+- name: Deploy Ceph managers
+  hosts: mgrs
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Run manager phase
+      ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: mgrs.yml
+
+- name: Deploy Ceph OSDs
+  hosts: osds
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Run OSD phase
+      ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: osds.yml
+
+- name: Deploy Ceph metadata servers
+  hosts: mdss
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Run metadata server phase
+      ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: mdss.yml
+
+- name: Deploy Ceph RADOS gateways
+  hosts: rgws
+  become: true
+  any_errors_fatal: true
+  serial: 1
+  vars:
+    company_realm_password: "123ADMin"
+  tasks:
+    - name: Run RADOS gateway phase
+      ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: rgws.yml
