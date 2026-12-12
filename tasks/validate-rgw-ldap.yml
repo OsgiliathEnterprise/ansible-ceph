@@ -1,0 +1,13 @@
+---
+- name: RGW LDAP | validate authentication settings
+  ansible.builtin.assert:
+    that:
+      - ceph_rgw_ldap_uri is match('^ldaps://[^\\s/]+/?$')
+      - ceph_rgw_ldap_bind_dn | length > 0
+      - ceph_rgw_ldap_password | length > 0
+      - ceph_rgw_ldap_search_dn | length > 0
+      - ceph_rgw_ldap_dn_attribute is match('^[A-Za-z][A-Za-z0-9-]*$')
+    fail_msg: >-
+      LDAP authentication requires an LDAPS URI, bind DN, password, search DN,
+      and valid DN attribute.
+  when: ceph_rgw_ldap_enabled | bool

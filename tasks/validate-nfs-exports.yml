@@ -1,0 +1,50 @@
+---
+- name: NFS exports | select declarations
+  ansible.builtin.set_fact:
+    ceph_nfs_exports: "{{ ceph_exports | selectattr('type', 'equalto', 'nfs') | list }}"
+    ceph_nfs_pseudo_paths: []
+    ceph_nfs_export_ids: []
+
+- name: NFS exports | require unique names and pseudo-paths
+  ansible.builtin.assert:
+    that:
+      - ceph_nfs_exports | selectattr('export_name', 'defined') | list | length == ceph_nfs_exports | length
+      - ceph_nfs_exports | map(attribute='export_name') | unique | length == ceph_nfs_exports | length
+    fail_msg: "NFS export names must be present and unique."
+
+- name: NFS exports | validate declarations
+  ansible.builtin.assert:
+    that:
+      - item.export_name is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+      - item.export_name != 'INDEX'
+      - item.backend | default('cephfs') in ['cephfs', 'rgw']
+      - item.pseudo_path | default('/' ~ item.export_name) is match('^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+      - "'/../' not in (item.pseudo_path | default('/' ~ item.export_name) ~ '/')"
+      - "'/./' not in (item.pseudo_path | default('/' ~ item.export_name) ~ '/')"
+      - item.insecure is not defined or item.insecure is boolean
+      - item.storage_class is not defined or item.backend | default('cephfs') == 'cephfs'
+      - item.storage_class is not defined or item.storage_class is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+      - item.mode is not defined or item.mode | string is match('^0?[0-7]{3}$')
+      - item.mode is not defined or item.backend | default('cephfs') == 'cephfs'
+      - item.backend | default('cephfs') != 'rgw' or item.s3_bucket is defined
+    fail_msg: "Invalid NFS declaration {{ item.export_name }}."
+  loop: "{{ ceph_nfs_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: NFS exports | collect export identities
+  ansible.builtin.set_fact:
+    ceph_nfs_pseudo_paths: "{{ ceph_nfs_pseudo_paths + [item.pseudo_path | default('/' ~ item.export_name)] }}"
+    ceph_nfs_export_ids: >-
+      {{ ceph_nfs_export_ids +
+         [((item.export_name | hash('sha256'))[:8] | int(base=16)) % 65535 + 1] }}
+  loop: "{{ ceph_nfs_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: NFS exports | reject duplicate pseudo-paths and export ID collisions
+  ansible.builtin.assert:
+    that:
+      - ceph_nfs_pseudo_paths | default([]) | unique | length == ceph_nfs_exports | length
+      - ceph_nfs_export_ids | default([]) | unique | length == ceph_nfs_exports | length
+    fail_msg: "NFS pseudo-paths and deterministic export IDs must be unique."

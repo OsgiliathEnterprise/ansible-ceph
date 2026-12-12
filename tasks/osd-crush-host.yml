@@ -1,0 +1,36 @@
+---
+- name: OSD CRUSH | normalize host volume groups
+  ansible.builtin.set_fact:
+    ceph_crush_host_groups: []
+
+- name: OSD CRUSH | collect host logical volumes
+  ansible.builtin.set_fact:
+    ceph_crush_host_groups: >-
+      {{ ceph_crush_host_groups + [{
+        'volumes': (item.lvmetanames | default([])) + (item.lvnames | default([]))
+      }] }}
+  loop: "{{ hostvars[ceph_crush_osd_host].lvm_groups | default([]) }}"
+  loop_control:
+    label: "{{ item.vgname }}"
+  when: hostvars[ceph_crush_osd_host].ceph_osd_lvm_volumes is not defined
+
+- name: OSD CRUSH | collect classes from explicit host volumes
+  ansible.builtin.set_fact:
+    ceph_cluster_osd_classes: >-
+      {{ (ceph_cluster_osd_classes +
+          (hostvars[ceph_crush_osd_host].ceph_osd_lvm_volumes
+           | selectattr('crush_device_class', 'defined')
+           | map(attribute='crush_device_class') | list)) | unique | list }}
+  when: hostvars[ceph_crush_osd_host].ceph_osd_lvm_volumes is defined
+
+- name: OSD CRUSH | collect classes from declared host volumes
+  ansible.builtin.set_fact:
+    ceph_cluster_osd_classes: >-
+      {{ (ceph_cluster_osd_classes + [item.1.ceph_class]) | unique | list }}
+  loop: "{{ ceph_crush_host_groups | subelements('volumes') }}"
+  loop_control:
+    label: "{{ item.1.lvname }}"
+  when:
+    - hostvars[ceph_crush_osd_host].ceph_osd_lvm_volumes is not defined
+    - item.1.ceph_osd | default(false) | bool
+    - item.1.ceph_class is defined

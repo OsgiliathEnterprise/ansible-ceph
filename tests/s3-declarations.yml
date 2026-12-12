@@ -1,0 +1,39 @@
+---
+- name: Validate S3 export declarations
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ceph_s3_users:
+      - uid: owner
+      - uid: reader
+    ceph_exports:
+      - type: s3
+        export_name: data
+        s3_user: owner
+        placement_target: fast
+      - type: s3
+        export_name: reader-prefix
+        parent_bucket: data
+        prefix: /reports//
+        s3_user: reader
+        scoped_bucket_policy: true
+      - type: s3
+        export_name: implicit-prefix
+        parent_bucket: other
+        prefix: uploads
+        s3_user: owner
+      - type: nfs
+        export_name: unrelated
+  tasks:
+    - name: Normalize declarations
+      ansible.builtin.include_tasks: ../tasks/exports-s3-declarations.yml
+
+    - name: Require bucket ownership and normalized prefixes
+      ansible.builtin.assert:
+        that:
+          - ceph_s3_bucket_specs.data.s3_user == 'owner'
+          - ceph_s3_bucket_specs.data.placement_target == 'fast'
+          - ceph_s3_bucket_specs.other.s3_user == 'owner'
+          - ceph_s3_prefixes_by_bucket.data[0].prefix == 'reports/'
+          - ceph_s3_prefixes_by_bucket.data[0].scoped_policy
+          - ceph_s3_prefixes_by_bucket.other[0].prefix == 'uploads/'

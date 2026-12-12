@@ -1,0 +1,142 @@
+---
+- name: S3 | validate and normalize declarations
+  ansible.builtin.import_tasks: exports-s3-declarations.yml
+
+- name: S3 | install the gateway S3 client dependency
+  ansible.builtin.package:
+    name: python3-boto3
+    state: present
+  when: ceph_s3_bucket_specs | length > 0
+
+- name: S3 | wait for the CA-verified gateway endpoint
+  ansible.builtin.uri:
+    url: "https://{{ inventory_hostname }}:{{ ceph_rgw_https_port }}/"
+    ca_path: "{{ ceph_s3_ca_bundle }}"
+    status_code: [200, 403]
+  register: ceph_s3_gateway_ready
+  retries: 30
+  delay: 5
+  until: ceph_s3_gateway_ready is succeeded
+  when: ceph_s3_users | length > 0 or ceph_s3_bucket_specs | length > 0
+
+- name: S3 | check RGW user lookup before reconciliation
+  radosgw_user:
+    name: "{{ item.uid }}"
+    state: info
+  environment:
+    CEPH_CONTAINER_BINARY: "{{ container_binary }}"
+    CEPH_CONTAINER_IMAGE: "{{ ceph_docker_registry }}/{{ ceph_docker_image }}:{{ ceph_docker_image_tag }}"
+  loop: "{{ ceph_s3_users }}"
+  loop_control:
+    label: "{{ item.uid }}"
+  register: ceph_s3_user_lookup
+  failed_when: false
+  no_log: true
+
+- name: S3 | reject RGW user lookup errors
+  ansible.builtin.assert:
+    that:
+      - >-
+        lookup_result.rc == 0 or
+        (lookup_result.rc == 22 and 'no user info saved' in lookup_result.stderr)
+      - not ansible_check_mode or lookup_result.rc == 0
+    fail_msg: >-
+      Cannot reconcile RGW user {{ item }}: lookup failed, or the user is
+      absent in check mode and credentials cannot be generated.
+  vars:
+    lookup_result: "{{ ceph_s3_user_lookup.results[user_index] }}"
+  loop: "{{ ceph_s3_users | map(attribute='uid') | list }}"
+  loop_control:
+    index_var: user_index
+
+- name: S3 | inspect existing bucket placement
+  ansible.builtin.command:
+    argv:
+      - "{{ container_binary }}"
+      - run
+      - --rm
+      - --net=host
+      - -v
+      - /etc/ceph:/etc/ceph:z
+      - -v
+      - /var/lib/ceph/:/var/lib/ceph/:z
+      - -v
+      - /var/log/ceph/:/var/log/ceph/:z
+      - --entrypoint=radosgw-admin
+      - "{{ ceph_docker_registry }}/{{ ceph_docker_image }}:{{ ceph_docker_image_tag }}"
+      - bucket
+      - stats
+      - --bucket
+      - "{{ item.key }}"
+      - --format=json
+  loop: "{{ ceph_s3_bucket_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: item.value.placement_target | default(none) is not none
+  register: ceph_s3_bucket_placement
+  changed_when: false
+  check_mode: false
+  failed_when: >-
+    ceph_s3_bucket_placement.rc != 0 and not
+    (ceph_s3_bucket_placement.rc == 2 and
+    '(2002) Unknown error 2002' in ceph_s3_bucket_placement.stderr)
+
+- name: S3 | reject immutable bucket placement drift
+  ansible.builtin.assert:
+    that:
+      - (item.stdout | from_json).placement_rule == item.item.value.placement_target
+    fail_msg: >-
+      Bucket {{ item.item.key }} already exists with a different placement target;
+      bucket placement cannot be changed after creation.
+  loop: "{{ ceph_s3_bucket_placement.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: not item.skipped | default(false) and item.rc == 0
+
+- name: S3 | create or reconcile RGW users
+  radosgw_user:
+    name: "{{ item.uid }}"
+    display_name: "{{ item.display_name | default(item.uid) }}"
+    email: "{{ item.email | default(omit) }}"
+    access_key: "{{ item.access_key | default(omit) }}"
+    secret_key: "{{ item.secret_key | default(omit) }}"
+    state: present
+  environment:
+    CEPH_CONTAINER_BINARY: "{{ container_binary }}"
+    CEPH_CONTAINER_IMAGE: "{{ ceph_docker_registry }}/{{ ceph_docker_image }}:{{ ceph_docker_image_tag }}"
+  loop: "{{ ceph_s3_users }}"
+  loop_control:
+    label: "{{ item.uid }}"
+  register: ceph_s3_user_results
+  failed_when: ceph_s3_user_results.rc != 0
+  no_log: true
+
+- name: S3 | collect generated credentials
+  ansible.builtin.set_fact:
+    ceph_s3_user_credentials: >-
+      {{ ceph_s3_user_credentials | combine({
+        item.item.uid: (
+          (item.stdout | from_json)['keys']
+          | selectattr('access_key', 'equalto', item.item.access_key)
+          | list | first
+          if item.item.access_key is defined
+          else (item.stdout | from_json)['keys'] | first
+        )
+      }) }}
+  loop: "{{ ceph_s3_user_results.results }}"
+  loop_control:
+    label: "{{ item.item.uid }}"
+  no_log: true
+
+- name: S3 | reconcile buckets and prefix markers
+  ceph_s3_export:
+    endpoint: "https://{{ inventory_hostname }}:{{ ceph_rgw_https_port }}"
+    ca_bundle: "{{ ceph_s3_ca_bundle }}"
+    access_key: "{{ ceph_s3_user_credentials[item.value.s3_user].access_key }}"
+    secret_key: "{{ ceph_s3_user_credentials[item.value.s3_user].secret_key }}"
+    bucket: "{{ item.key }}"
+    placement_target: "{{ item.value.placement_target | default(omit, true) }}"
+    prefixes: "{{ ceph_s3_prefixes_by_bucket[item.key] | default([]) }}"
+  loop: "{{ ceph_s3_bucket_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

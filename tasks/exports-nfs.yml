@@ -1,0 +1,109 @@
+---
+- name: NFS exports | require a provisioned RGW bucket
+  ansible.builtin.assert:
+    that:
+      - groups.get('rgws', []) | length > 0
+      - hostvars[groups['rgws'][0]].ceph_s3_bucket_specs is defined
+      - item.s3_bucket in hostvars[groups['rgws'][0]].ceph_s3_bucket_specs
+      - hostvars[groups['rgws'][0]].ceph_s3_user_credentials is defined
+    fail_msg: "NFS RGW export {{ item.export_name }} requires a provisioned S3 bucket and its owner credentials."
+  loop: "{{ ceph_nfs_exports | selectattr('backend', 'defined') | selectattr('backend', 'equalto', 'rgw') | list }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: NFS exports | collect CephFS declarations
+  ansible.builtin.set_fact:
+    ceph_nfs_cephfs_exports: "{{ ceph_nfs_exports | rejectattr('backend', 'defined') | list +
+      ceph_nfs_exports | selectattr('backend', 'defined') | selectattr('backend', 'equalto', 'cephfs') | list }}"
+    ceph_nfs_cephfs_paths: {}
+
+- name: NFS exports | list existing CephFS subvolumes
+  ansible.builtin.command:
+    argv:
+      - "{{ container_binary }}"
+      - exec
+      - "ceph-mon-{{ hostvars[groups[mon_group_name][0]].ansible_facts.hostname }}"
+      - ceph
+      - fs
+      - subvolume
+      - ls
+      - "{{ cephfs }}"
+      - --format=json
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  register: ceph_nfs_subvolumes
+  changed_when: false
+  when: ceph_nfs_cephfs_exports | length > 0
+
+- name: NFS exports | create missing CephFS subvolumes
+  ansible.builtin.command:
+    argv: >-
+      {{ [container_binary, 'exec', 'ceph-mon-' ~ hostvars[groups[mon_group_name][0]].ansible_facts.hostname,
+          'ceph', 'fs', 'subvolume', 'create', cephfs, item.export_name] +
+         (['--pool_layout', item.storage_class] if item.storage_class is defined else []) +
+         (['--mode', item.mode | string] if item.mode is defined else []) }}
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  loop: "{{ ceph_nfs_cephfs_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+  when: item.export_name not in (ceph_nfs_subvolumes.stdout | from_json | map(attribute='name') | list)
+  changed_when: true
+
+- name: NFS exports | inspect CephFS subvolumes
+  ansible.builtin.command:
+    argv:
+      - "{{ container_binary }}"
+      - exec
+      - "ceph-mon-{{ hostvars[groups[mon_group_name][0]].ansible_facts.hostname }}"
+      - ceph
+      - fs
+      - subvolume
+      - info
+      - "{{ cephfs }}"
+      - "{{ item.export_name }}"
+      - --format=json
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  loop: "{{ ceph_nfs_cephfs_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+  register: ceph_nfs_subvolume_info
+  changed_when: false
+
+- name: NFS exports | validate CephFS pool placement and record paths
+  ansible.builtin.assert:
+    that:
+      - item.item.storage_class is not defined or (item.stdout | from_json).data_pool == item.item.storage_class
+      - item.item.mode is not defined or (item.stdout | from_json).mode | int % 4096 == item.item.mode | int(base=8)
+    fail_msg: "CephFS subvolume {{ item.item.export_name }} has different pool placement or permissions."
+  loop: "{{ ceph_nfs_subvolume_info.results }}"
+  loop_control:
+    label: "{{ item.item.export_name }}"
+
+- name: NFS exports | record CephFS subvolume paths
+  ansible.builtin.set_fact:
+    ceph_nfs_cephfs_paths: "{{ ceph_nfs_cephfs_paths | combine({item.item.export_name: (item.stdout | from_json).path}) }}"
+  loop: "{{ ceph_nfs_subvolume_info.results }}"
+  loop_control:
+    label: "{{ item.item.export_name }}"
+
+- name: NFS exports | render dedicated export blocks
+  ansible.builtin.template:
+    src: nfs-export.conf.j2
+    dest: "/etc/ganesha/export.d/{{ item.export_name }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ ceph_nfs_exports }}"
+  loop_control:
+    index_var: ceph_nfs_export_index
+    label: "{{ item.export_name }}"
+  no_log: true
+  notify: Restart ceph nfss
+
+- name: NFS exports | render the export index
+  ansible.builtin.template:
+    src: nfs-index.conf.j2
+    dest: /etc/ganesha/export.d/INDEX.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart ceph nfss

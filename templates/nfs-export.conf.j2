@@ -1,0 +1,27 @@
+EXPORT {
+    Export_Id = {{ ceph_nfs_export_ids[ceph_nfs_export_index] }};
+{% if item.backend | default('cephfs') == 'rgw' %}
+    Path = {{ ('/' ~ item.s3_bucket) | to_json }};
+{% else %}
+    Path = {{ ceph_nfs_cephfs_paths[item.export_name] | to_json }};
+{% endif %}
+    Pseudo = {{ item.pseudo_path | default('/' ~ item.export_name) | to_json }};
+    Access_Type = RW;
+    Protocols = 4;
+    Transports = TCP;
+    SecType = {{ 'sys' if item.insecure | default(false) | bool else 'krb5,krb5i,krb5p' }};
+    Squash = Root_Squash;
+    FSAL {
+{% if item.backend | default('cephfs') == 'rgw' %}
+{% set rgw = hostvars[groups['rgws'][0]] %}
+{% set uid = rgw.ceph_s3_bucket_specs[item.s3_bucket].s3_user %}
+        Name = RGW;
+        User_Id = {{ uid | to_json }};
+        Access_Key_Id = {{ rgw.ceph_s3_user_credentials[uid].access_key | to_json }};
+        Secret_Access_Key = {{ rgw.ceph_s3_user_credentials[uid].secret_key | to_json }};
+{% else %}
+        Name = CEPH;
+        User_Id = "admin";
+{% endif %}
+    }
+}

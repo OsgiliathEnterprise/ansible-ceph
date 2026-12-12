@@ -1,0 +1,70 @@
+---
+- name: Validate Ganesha export templates
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ceph_exports:
+      - type: nfs
+        export_name: files
+        backend: cephfs
+        pseudo_path: /files
+      - type: nfs
+        export_name: objects
+        backend: rgw
+        s3_bucket: example-bucket
+        insecure: true
+    ceph_nfs_cephfs_paths:
+      files: /volumes/_nogroup/files/example
+  tasks:
+    - name: Register the test gateway
+      ansible.builtin.add_host:
+        name: localhost
+        groups: rgws
+      changed_when: false
+
+    - name: Set test gateway credentials
+      ansible.builtin.set_fact:
+        ceph_s3_bucket_specs:
+          example-bucket:
+            s3_user: owner
+        ceph_s3_user_credentials:
+          owner:
+            access_key: example-access
+            secret_key: example-secret
+
+    - name: Normalize NFS declarations
+      ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+
+    - name: Check the CephFS export
+      ansible.builtin.assert:
+        that:
+          - "'Path = \"/volumes/_nogroup/files/example\";' in rendered"
+          - "'Pseudo = \"/files\";' in rendered"
+          - "'SecType = krb5,krb5i,krb5p;' in rendered"
+          - "'Name = CEPH;' in rendered"
+      vars:
+        item: "{{ ceph_nfs_exports[0] }}"
+        ceph_nfs_export_index: 0
+        rendered: "{{ lookup('ansible.builtin.template', '../templates/nfs-export.conf.j2') }}"
+
+    - name: Check the RGW export
+      ansible.builtin.assert:
+        that:
+          - "'Path = \"/example-bucket\";' in rendered"
+          - "'Pseudo = \"/objects\";' in rendered"
+          - "'SecType = sys;' in rendered"
+          - "'Name = RGW;' in rendered"
+          - "'Access_Key_Id = \"example-access\";' in rendered"
+          - "'Secret_Access_Key = \"example-secret\";' in rendered"
+      vars:
+        item: "{{ ceph_nfs_exports[1] }}"
+        ceph_nfs_export_index: 1
+        rendered: "{{ lookup('ansible.builtin.template', '../templates/nfs-export.conf.j2') }}"
+
+    - name: Check the export index
+      ansible.builtin.assert:
+        that:
+          - "'%include /etc/ganesha/export.d/files.conf' in rendered"
+          - "'%include /etc/ganesha/export.d/objects.conf' in rendered"
+      vars:
+        rendered: "{{ lookup('ansible.builtin.template', '../templates/nfs-index.conf.j2') }}"

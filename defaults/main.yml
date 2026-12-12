@@ -19,6 +19,17 @@ ceph_rgw_https_port: 8443
 ceph_idm_ca_name: "ceph-{{ company_domain | replace('.', '-') }}"
 ceph_idm_certificate_profile: caIPAserviceCert
 ceph_certificate_renewal_days: 30
+ceph_rgw_ldap_enabled: false
+ceph_rgw_ldap_uri: ""
+ceph_rgw_ldap_bind_dn: ""
+ceph_rgw_ldap_password: ""
+ceph_rgw_ldap_search_dn: ""
+ceph_rgw_ldap_dn_attribute: uid
+ceph_rgw_ldap_search_filter: ""
+ceph_s3_users: []
+ceph_exports: []
+ceph_s3_ca_bundle: /etc/ipa/ca.crt
+ceph_nfs_selinux_krb5_dir: /var/lib/ceph/nfs-container
 ceph_osd_memory_target: 1073741824
 ceph_osd_memory_limit: 1536m
 ceph_rgw_memory_limit: 1024m

@@ -49,6 +49,7 @@ packages = ["."]
 include = [
     "defaults/**",
     "handlers/**",
+    "library/**",
     "meta/**",
     "tasks/**",
     "vars/**",

@@ -1,23 +1,21 @@
 ---
-- name: OSD CRUSH | require declarations from every OSD host
-  ansible.builtin.assert:
-    that:
-      - hostvars[item].ceph_osd_classes is defined
-    fail_msg: >-
-      OSD declarations for {{ item }} are unavailable. Run OSD translation
-      for every host in the OSD group before collecting CRUSH rules.
-  loop: "{{ groups[osd_group_name | default('osds')] | default([]) }}"
-
 - name: OSD CRUSH | initialize cluster device classes
   ansible.builtin.set_fact:
     ceph_cluster_osd_classes: []
 
-- name: OSD CRUSH | collect classes across OSD hosts
-  ansible.builtin.set_fact:
-    ceph_cluster_osd_classes: >-
-      {{ (ceph_cluster_osd_classes + hostvars[item].ceph_osd_classes)
-         | unique | list }}
+- name: OSD CRUSH | collect declared classes across OSD hosts
+  ansible.builtin.include_tasks: osd-crush-host.yml
   loop: "{{ groups[osd_group_name | default('osds')] | default([]) }}"
+  loop_control:
+    loop_var: ceph_crush_osd_host
+
+- name: OSD CRUSH | validate cluster device classes
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item | length > 0
+    fail_msg: "Ceph OSD device classes must be nonempty strings."
+  loop: "{{ ceph_cluster_osd_classes }}"
 
 - name: OSD CRUSH | initialize generated rules
   ansible.builtin.set_fact:

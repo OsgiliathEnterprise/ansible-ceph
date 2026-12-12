@@ -1,0 +1,73 @@
+---
+- name: Validate monitor storage state
+  hosts: localhost
+  gather_facts: false
+  vars:
+    monitor_name: test-monitor
+    handler_mon_status: false
+  tasks:
+    - name: Create temporary monitor directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: ceph-monitor-test-
+      register: monitor_test_directory
+
+    - name: Exercise monitor storage validation
+      vars:
+        ceph_monitor_storage_path: "{{ monitor_test_directory.path }}"
+      block:
+        - name: Accept uninitialized monitor storage
+          ansible.builtin.include_tasks: ../tasks/monitor-storage.yml
+
+        - name: Reject a running monitor without local storage
+          vars:
+            handler_mon_status: true
+          block:
+            - name: Inspect missing monitor storage
+              ansible.builtin.include_tasks: ../tasks/monitor-storage.yml
+            - name: Fail if missing storage was accepted for a running monitor
+              ansible.builtin.fail:
+                msg: Missing storage for a running monitor must be rejected.
+          rescue:
+            - name: Confirm missing storage was rejected by validation
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Monitors | reject incomplete monitor storage'
+
+        - name: Create a partial keyring
+          ansible.builtin.copy:
+            dest: "{{ ceph_monitor_storage_path }}/keyring"
+            content: test-keyring
+            mode: "0600"
+
+        - name: Reject partial monitor storage
+          block:
+            - name: Inspect partial monitor storage
+              ansible.builtin.include_tasks: ../tasks/monitor-storage.yml
+            - name: Fail if partial storage was accepted
+              ansible.builtin.fail:
+                msg: Partial monitor storage must be rejected.
+          rescue:
+            - name: Confirm partial storage was rejected by validation
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Monitors | reject incomplete monitor storage'
+
+        - name: Create the monitor database directory
+          ansible.builtin.file:
+            path: "{{ ceph_monitor_storage_path }}/store.db"
+            state: directory
+            mode: "0700"
+
+        - name: Accept initialized monitor storage
+          ansible.builtin.include_tasks: ../tasks/monitor-storage.yml
+
+        - name: Accept initialized storage for a running monitor
+          ansible.builtin.include_tasks: ../tasks/monitor-storage.yml
+          vars:
+            handler_mon_status: true
+      always:
+        - name: Remove temporary monitor directory
+          ansible.builtin.file:
+            path: "{{ monitor_test_directory.path }}"
+            state: absent

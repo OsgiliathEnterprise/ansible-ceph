@@ -1,0 +1,67 @@
+---
+- name: NFS prerequisites | define gateway keyrings
+  ansible.builtin.set_fact:
+    ceph_nfs_keyrings:
+      - name: "client.rgw.{{ ansible_facts['hostname'] }}"
+        path: "/var/lib/ceph/radosgw/{{ cluster }}-rgw.{{ ansible_facts['hostname'] }}/keyring"
+        caps:
+          mon: allow r
+          osd: allow rwx tag rgw *=*
+      - name: "client.nfs.{{ ansible_facts['hostname'] }}"
+        path: "/var/lib/ceph/radosgw/{{ cluster }}-nfs.{{ ansible_facts['hostname'] }}/keyring"
+        caps:
+          mon: allow r
+          osd: allow rw pool=.nfs
+
+- name: NFS prerequisites | create gateway keyring directories
+  ansible.builtin.file:
+    path: "{{ item.0.path | dirname }}"
+    state: directory
+    owner: "{{ ceph_uid }}"
+    group: "{{ ceph_uid }}"
+    mode: "0755"
+  delegate_to: "{{ item.1 }}"
+  loop: "{{ ceph_nfs_keyrings | product([inventory_hostname, groups[mon_group_name][0]] | unique | list) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} on {{ item.1 }}"
+
+- name: NFS prerequisites | create gateway CephX keys
+  ceph_key:
+    name: "{{ item.name }}"
+    cluster: "{{ cluster }}"
+    dest: "{{ item.path }}"
+    caps: "{{ item.caps }}"
+    import_key: true
+    key_type: aes
+    owner: "{{ ceph_uid }}"
+    group: "{{ ceph_uid }}"
+    mode: "0600"
+  environment:
+    CEPH_CONTAINER_IMAGE: "{{ ceph_docker_registry }}/{{ ceph_docker_image }}:{{ ceph_docker_image_tag }}"
+    CEPH_CONTAINER_BINARY: "{{ container_binary }}"
+  delegate_to: "{{ groups[mon_group_name] | first }}"
+  loop: "{{ ceph_nfs_keyrings }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: NFS prerequisites | read gateway and admin keyrings from the monitor
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  delegate_to: "{{ groups[mon_group_name] | first }}"
+  loop: "{{ (ceph_nfs_keyrings | map(attribute='path') | list) + ['/etc/ceph/' ~ cluster ~ '.client.admin.keyring'] }}"
+  register: ceph_nfs_keyring_contents
+  no_log: true
+
+- name: NFS prerequisites | install gateway and admin keyrings
+  ansible.builtin.copy:
+    content: "{{ item.content | b64decode }}"
+    dest: "{{ item.item }}"
+    owner: "{{ ceph_uid }}"
+    group: "{{ ceph_uid }}"
+    mode: "0600"
+  loop: "{{ ceph_nfs_keyring_contents.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  no_log: true
+  notify: Restart ceph nfss

@@ -1,2 +1,7 @@
 ---
 # Handlers for tcharl.ceph.
+
+- name: Restart ceph nfss
+  ansible.builtin.systemd:
+    name: "ceph-nfs@{{ ceph_nfs_service_suffix | default(ansible_facts['hostname']) }}"
+    state: restarted

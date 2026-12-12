@@ -1,0 +1,17 @@
+---
+- name: Monitors | inspect monitor storage
+  ansible.builtin.stat:
+    path: "{{ ceph_monitor_storage_path }}/{{ item }}"
+  loop:
+    - keyring
+    - store.db
+  register: ceph_monitor_storage
+
+- name: Monitors | reject incomplete monitor storage
+  ansible.builtin.assert:
+    that:
+      - ceph_monitor_storage.results[0].stat.exists == ceph_monitor_storage.results[1].stat.exists
+      - not ceph_monitor_storage.results[0].stat.exists or ceph_monitor_storage.results[0].stat.isreg
+      - not ceph_monitor_storage.results[1].stat.exists or ceph_monitor_storage.results[1].stat.isdir
+      - not handler_mon_status | bool or ceph_monitor_storage.results[0].stat.exists
+    fail_msg: "Monitor {{ monitor_name }} has inconsistent local storage; inspect it before continuing."

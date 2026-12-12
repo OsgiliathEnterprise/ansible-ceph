@@ -1,10 +1,62 @@
 ---
+- name: Gateways | validate optional LDAP authentication
+  ansible.builtin.import_tasks: validate-rgw-ldap.yml
+
 - name: Gateways | prepare daemon configuration
   ansible.builtin.import_tasks: daemon-prerequisites.yml
+
+- name: Gateways | install the LDAP bind secret
+  ansible.builtin.copy:
+    content: "{{ ceph_rgw_ldap_password }}"
+    dest: /etc/ceph/rgw-ldap-secret
+    owner: root
+    group: "{{ ceph_uid }}"
+    mode: "0440"
+  when: ceph_rgw_ldap_enabled | bool
+  no_log: true
+  notify: Restart ceph rgws
 
 - name: Gateways | enroll the HTTPS certificate
   ansible.builtin.import_tasks: idm-rgw-certificate.yml
 
-- name: Gateways | deploy RADOS gateways
+- name: Gateways | prepare common gateway configuration
   ansible.builtin.import_role:
     name: ceph-rgw
+    tasks_from: common.yml
+
+- name: Gateways | prepare gateway keyrings
+  ansible.builtin.import_tasks: rgw-prerequisites.yml
+
+- name: Gateways | prepare external-monitor gateway keyrings
+  ansible.builtin.include_role:
+    name: ceph-rgw
+    tasks_from: pre_requisite.yml
+  when: groups.get(mon_group_name, []) | length == 0
+
+- name: Gateways | create gateway pools
+  ansible.builtin.import_role:
+    name: ceph-rgw
+    tasks_from: rgw_create_pools.yml
+  run_once: true
+  when: rgw_create_pools is defined
+
+- name: Gateways | configure OpenStack Keystone
+  ansible.builtin.import_role:
+    name: ceph-rgw
+    tasks_from: openstack-keystone.yml
+  when: radosgw_keystone_ssl | bool
+
+- name: Gateways | start non-containerized gateways
+  ansible.builtin.import_role:
+    name: ceph-rgw
+    tasks_from: start_radosgw.yml
+  when: not containerized_deployment | bool
+
+- name: Gateways | start containerized gateways
+  ansible.builtin.import_role:
+    name: ceph-rgw
+    tasks_from: start_docker_rgw.yml
+  when: containerized_deployment | bool
+
+- name: Gateways | provision S3 exports
+  ansible.builtin.import_tasks: exports-s3.yml

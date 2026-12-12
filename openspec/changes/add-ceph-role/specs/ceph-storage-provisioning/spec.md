@@ -57,6 +57,10 @@ Applying `tcharl.ceph` across storage and gateway groups SHALL deploy a containe
 - **WHEN** `ceph_exports` declares a `type: s3` bucket and a `type: s3` subbucket (`parent_bucket` + `prefix`) and a client performs SigV4 PUT and GET over HTTPS
 - **THEN** both the bucket and subbucket prefix exist and PUT/GET round-trips return identical bytes
 
+#### Scenario: S3 bucket placement and object storage classes remain distinct
+- **WHEN** a bucket declares `placement_target`
+- **THEN** its creation uses the corresponding RGW placement target, and S3 clients choose object storage classes separately
+
 ### Requirement: Dedicated NFSv4 exports via `ceph_exports` consumable by `tcharl.nfs_client`
 `tcharl.ceph` SHALL render a dedicated NFS-Ganesha dynamic export block for each `type: nfs` entry in `ceph_exports` (supporting `backend: cephfs` and `backend: rgw`, custom `pseudo_path`, and `krb5p` by default or `sys` when `insecure: true`) that `tcharl.nfs_client` can mount unmodified.
 

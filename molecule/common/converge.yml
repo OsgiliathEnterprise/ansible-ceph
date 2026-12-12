@@ -2,6 +2,8 @@
 - name: Converge
   hosts: all
   any_errors_fatal: true
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
   vars:
     standalone_role: false
     manage_lvm: true
@@ -16,27 +18,6 @@
             create: true
             ceph_osd: true
             ceph_class: hdd
-    ceph_s3_users:
-      - uid: ceph-test
-        display_name: Ceph test user
-    ceph_exports:
-      - type: s3
-        export_name: ceph-test
-        s3_user: ceph-test
-      - type: s3
-        export_name: ceph-test-prefix
-        parent_bucket: ceph-test
-        prefix: example
-        s3_user: ceph-test
-      - type: nfs
-        export_name: cephfs-test
-        backend: cephfs
-        pseudo_path: /cephfs-test
-      - type: nfs
-        export_name: rgw-test
-        backend: rgw
-        s3_bucket: ceph-test
-        pseudo_path: /rgw-test
   roles:
     - role: tcharl.ceph
 
@@ -44,6 +25,8 @@
   hosts: ceph
   become: true
   any_errors_fatal: true
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
   tasks:
     - name: Run Ceph bootstrap
       ansible.builtin.include_role:
@@ -54,6 +37,8 @@
   hosts: mons
   become: true
   any_errors_fatal: true
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
   tasks:
     - name: Run monitor phase
       ansible.builtin.include_role:
@@ -64,6 +49,8 @@
   hosts: mgrs
   become: true
   any_errors_fatal: true
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
   tasks:
     - name: Run manager phase
       ansible.builtin.include_role:
@@ -74,6 +61,8 @@
   hosts: osds
   become: true
   any_errors_fatal: true
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
   tasks:
     - name: Run OSD phase
       ansible.builtin.include_role:
@@ -84,6 +73,8 @@
   hosts: mdss
   become: true
   any_errors_fatal: true
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
   tasks:
     - name: Run metadata server phase
       ansible.builtin.include_role:
@@ -95,6 +86,8 @@
   become: true
   any_errors_fatal: true
   serial: 1
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
   vars:
     company_realm_password: "123ADMin"
   tasks:
@@ -102,3 +95,76 @@
       ansible.builtin.include_role:
         name: tcharl.ceph
         tasks_from: rgws.yml
+
+    - name: Retain the test-only LDAP credential for the remote verifier
+      ansible.builtin.set_fact:
+        ceph_test_ldap_password: "{{ company_realm_password }}"
+      no_log: true
+
+- name: Deploy Ceph NFS gateways
+  hosts: nfss
+  become: true
+  any_errors_fatal: true
+  serial: 1
+  vars_files:
+    - "{{ playbook_dir }}/../common/cluster-vars.yml"
+  vars:
+    company_realm_password: "123ADMin"
+  tasks:
+    - name: Run NFS gateway phase
+      ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: nfss.yml
+
+- name: Prepare the remote S3 test client
+  hosts: ceph_nfs_consumers
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Install the test client dependency
+      ansible.builtin.package:
+        name: python3-boto3
+        state: present
+
+    - name: Install test credentials
+      ansible.builtin.copy:
+        content: "{{ hostvars[groups['rgws'][0]].ceph_s3_user_credentials | to_json }}"
+        dest: /etc/ceph-s3-test-credentials.json
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Install test LDAP credentials
+      ansible.builtin.copy:
+        content: "{{ {'username': 'admin', 'password': hostvars[groups['rgws'][0]].ceph_test_ldap_password} | to_json }}"
+        dest: /etc/ceph-s3-ldap-test-credentials.json
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+- name: Configure the remote NFS client
+  hosts: ceph_nfs_consumers
+  become: true
+  any_errors_fatal: true
+  vars:
+    company_realm_password: "123ADMin"
+    company_domain: osgiliath.test
+    idm_group: ipaservers
+    standalone_role: false
+    configure_nfs: true
+    nfs_mountpoints:
+      - host: "{{ groups['nfss'][0] }}"
+        mountpoints:
+          - local: /mnt/cephfs-test
+            remote: /cephfs-test
+          - local: /mnt/rgw-test
+            remote: /rgw-test
+  pre_tasks:
+    - name: Install automount support
+      ansible.builtin.package:
+        name: autofs
+        state: present
+  roles:
+    - role: tcharl.nfs_client

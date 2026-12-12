@@ -1,0 +1,96 @@
+---
+# Confined execution for the containerized NFS-Ganesha gateway on SELinux
+# hosts. Instead of --security-opt label=disable, the gateway runs in the
+# confined container_t domain: Kerberos material is served from relabeled
+# copies and a local policy module lets the daemon reach the host D-Bus and
+# rpcbind UNIX sockets.
+
+- name: NFS SELinux | install the policy build toolchain
+  ansible.builtin.package:
+    name:
+      - selinux-policy-devel
+      - checkpolicy
+      - m4
+    state: present
+  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+
+- name: NFS SELinux | deploy the gateway policy source
+  ansible.builtin.copy:
+    src: selinux/ceph_nfs_gateway.te
+    dest: /usr/local/src/ceph-nfs-selinux/ceph_nfs_gateway.te
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+  register: ceph_nfs_selinux_source
+
+- name: NFS SELinux | check whether the module is loaded
+  ansible.builtin.command:
+    cmd: semodule -l
+  register: ceph_nfs_selinux_list
+  changed_when: false
+  check_mode: false
+  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+
+# No native Ansible module compiles SELinux policy sources; checkmodule /
+# semodule_package via the selinux-policy-devel Makefile is the supported
+# toolchain for local modules.
+- name: NFS SELinux | compile and load the gateway policy module
+  ansible.builtin.shell:
+    chdir: /usr/local/src/ceph-nfs-selinux
+    cmd: |
+      set -euo pipefail
+      rm -rf tmp ceph_nfs_gateway.pp
+      make -f /usr/share/selinux/devel/Makefile ceph_nfs_gateway.pp
+      semodule -i ceph_nfs_gateway.pp
+  when:
+    - ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+    - not ansible_check_mode
+    - ceph_nfs_selinux_source.changed
+      or 'ceph_nfs_gateway' not in ceph_nfs_selinux_list.stdout_lines
+  notify: Restart ceph nfss
+
+- name: NFS SELinux | create the Kerberos staging directory
+  ansible.builtin.file:
+    path: "{{ ceph_nfs_selinux_krb5_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: NFS SELinux | declare the container file context
+  ansible.posix.sefcontext:
+    target: '{{ ceph_nfs_selinux_krb5_dir }}(/.*)?'
+    setype: container_file_t
+    state: present
+  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+
+- name: NFS SELinux | stage the Kerberos configuration for the container
+  ansible.builtin.copy:
+    src: /etc/krb5.conf
+    dest: "{{ ceph_nfs_selinux_krb5_dir }}/krb5.conf"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart ceph nfss
+
+- name: NFS SELinux | stage the Kerberos keytab for the container
+  ansible.builtin.copy:
+    src: /etc/krb5.keytab
+    dest: "{{ ceph_nfs_selinux_krb5_dir }}/krb5.keytab"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart ceph nfss
+
+- name: NFS SELinux | apply the container file context to the copies
+  ansible.builtin.command:
+    cmd: >-
+      restorecon -v
+      {{ ceph_nfs_selinux_krb5_dir }}/krb5.conf
+      {{ ceph_nfs_selinux_krb5_dir }}/krb5.keytab
+  register: ceph_nfs_selinux_restorecon
+  changed_when: "'Relabeled' in ceph_nfs_selinux_restorecon.stdout"
+  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']

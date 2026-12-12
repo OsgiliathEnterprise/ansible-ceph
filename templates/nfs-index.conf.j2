@@ -1,0 +1,3 @@
+{% for export in ceph_nfs_exports %}
+%include /etc/ganesha/export.d/{{ export.export_name }}.conf
+{% endfor %}

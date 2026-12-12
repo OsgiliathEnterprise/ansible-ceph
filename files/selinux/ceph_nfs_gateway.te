@@ -1,0 +1,24 @@
+policy_module(ceph_nfs_gateway, 1.0)
+
+gen_require(`
+    type container_t;
+    type system_dbusd_var_run_t;
+    type system_dbusd_t;
+    type rpcbind_var_run_t;
+    type rpcbind_t;
+    class sock_file { getattr write };
+    class unix_stream_socket connectto;
+    class dbus { acquire_svc send_msg };
+')
+
+# Ganesha in the ceph-nfs container talks to the host D-Bus and
+# rpcbind daemons over their UNIX stream sockets.
+allow container_t system_dbusd_var_run_t:sock_file { getattr write };
+allow container_t system_dbusd_t:unix_stream_socket connectto;
+allow container_t rpcbind_var_run_t:sock_file { getattr write };
+allow container_t rpcbind_t:unix_stream_socket connectto;
+
+# dbus-broker mediates D-Bus through SELinux dbus-class checks: Ganesha
+# owns org.ganesha.nfsd and exchanges messages with the broker.
+allow container_t system_dbusd_t:dbus { acquire_svc send_msg };
+allow system_dbusd_t container_t:dbus send_msg;

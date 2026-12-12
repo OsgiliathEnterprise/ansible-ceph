@@ -1,0 +1,105 @@
+---
+- name: S3 | select exports
+  ansible.builtin.set_fact:
+    ceph_s3_exports: "{{ ceph_exports | selectattr('type', 'equalto', 's3') | list }}"
+    ceph_s3_bucket_specs: {}
+    ceph_s3_prefixes_by_bucket: {}
+    ceph_s3_user_credentials: {}
+
+- name: S3 | validate users
+  ansible.builtin.assert:
+    that:
+      - item.uid is defined
+      - item.uid is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+      - (item.access_key is defined) == (item.secret_key is defined)
+    fail_msg: "Each S3 user needs a simple uid and either both or neither access and secret keys."
+  loop: "{{ ceph_s3_users }}"
+  loop_control:
+    label: "{{ item.uid | default('missing uid') }}"
+  no_log: true
+
+- name: S3 | require unique user and export names
+  ansible.builtin.assert:
+    that:
+      - ceph_s3_users | map(attribute='uid') | unique | length == ceph_s3_users | length
+      - ceph_s3_exports | selectattr('export_name', 'defined') | list | length == ceph_s3_exports | length
+      - ceph_s3_exports | map(attribute='export_name') | unique | length == ceph_s3_exports | length
+    fail_msg: "S3 user IDs and export names must be present and unique."
+
+- name: S3 | validate exports
+  ansible.builtin.assert:
+    that:
+      - item.s3_user is defined
+      - item.s3_user in (ceph_s3_users | map(attribute='uid') | list)
+      - item.storage_class is not defined
+      - item.parent_bucket is not defined or (item.prefix is defined and item.prefix | trim | length > 0)
+      - item.parent_bucket is not defined or (item.prefix | trim | regex_replace('^/+|/+$', '') | length > 0)
+      - item.parent_bucket is defined or item.prefix is not defined
+      - item.parent_bucket is not defined or item.placement_target is not defined
+      - item.placement_target is not defined or item.placement_target is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+      - item.parent_bucket | default(item.export_name) is match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+      - "'..' not in (item.parent_bucket | default(item.export_name))"
+    fail_msg: >-
+      S3 exports must reference a declared user. Prefixes require parent_bucket;
+      placement_target applies only to buckets, and clients choose object storage classes.
+  loop: "{{ ceph_s3_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: S3 | collect explicit bucket declarations
+  ansible.builtin.set_fact:
+    ceph_s3_bucket_specs: >-
+      {{ ceph_s3_bucket_specs | combine({
+        item.export_name: {
+          's3_user': item.s3_user,
+          'placement_target': item.placement_target | default(none)
+        }
+      }) }}
+  loop: "{{ ceph_s3_exports | rejectattr('parent_bucket', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: S3 | collect implicit parent buckets
+  ansible.builtin.set_fact:
+    ceph_s3_bucket_specs: >-
+      {{ ceph_s3_bucket_specs | combine({
+        item.parent_bucket: {'s3_user': item.s3_user, 'placement_target': none}
+      }) }}
+  loop: "{{ ceph_s3_exports | selectattr('parent_bucket', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.parent_bucket }}"
+  when: item.parent_bucket not in ceph_s3_bucket_specs
+
+- name: S3 | validate parent buckets and scoped grants
+  ansible.builtin.assert:
+    that:
+      - item.parent_bucket | length > 0
+      - (item.s3_user == ceph_s3_bucket_specs[item.parent_bucket].s3_user) or scoped_policy
+      - not scoped_policy or item.s3_user != ceph_s3_bucket_specs[item.parent_bucket].s3_user
+      - item.scoped_bucket_policy is not defined or item.scoped_Bucket_policy is not defined
+      - item.scoped_bucket_policy is not defined or item.scoped_bucket_policy is boolean
+      - item.scoped_Bucket_policy is not defined or item.scoped_Bucket_policy is boolean
+      - not scoped_policy or ('*' not in item.prefix and '?' not in item.prefix)
+    fail_msg: >-
+      A different prefix user requires a scoped grant; a bucket owner cannot be
+      restricted by that grant. Specify at most one scoped policy spelling.
+  vars:
+    scoped_policy: "{{ item.scoped_bucket_policy | default(item.scoped_Bucket_policy | default(false)) | bool }}"
+  loop: "{{ ceph_s3_exports | selectattr('parent_bucket', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: S3 | collect normalized prefix declarations
+  ansible.builtin.set_fact:
+    ceph_s3_prefixes_by_bucket: >-
+      {{ ceph_s3_prefixes_by_bucket | combine({
+        item.parent_bucket:
+          (ceph_s3_prefixes_by_bucket[item.parent_bucket] | default([])) + [{
+            'prefix': (item.prefix | trim | regex_replace('^/+|/+$', '')) ~ '/',
+            'user': item.s3_user,
+            'scoped_policy': item.scoped_bucket_policy | default(item.scoped_Bucket_policy | default(false)) | bool
+          }]
+      }) }}
+  loop: "{{ ceph_s3_exports | selectattr('parent_bucket', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.export_name }}"

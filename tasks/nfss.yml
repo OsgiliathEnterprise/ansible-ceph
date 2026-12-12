@@ -1,0 +1,103 @@
+---
+- name: NFS gateways | validate export declarations
+  ansible.builtin.import_tasks: validate-nfs-exports.yml
+
+- name: NFS gateways | prepare daemon configuration
+  ansible.builtin.import_tasks: daemon-prerequisites.yml
+
+- name: NFS gateways | enroll Kerberos service
+  ansible.builtin.import_tasks: idm-nfs-kerberos.yml
+
+- name: NFS gateways | prepare container prerequisites
+  ansible.builtin.import_tasks: nfs-container-prerequisites.yml
+
+- name: NFS gateways | install the confined-execution SELinux policy
+  ansible.builtin.import_tasks: nfs-selinux-policy.yml
+
+- name: NFS gateways | install RPC bind
+  ansible.builtin.package:
+    name: rpcbind
+    state: present
+
+- name: NFS gateways | enable the RPC bind socket
+  ansible.builtin.systemd:
+    name: rpcbind.socket
+    state: started
+    enabled: true
+
+- name: NFS gateways | read the image's D-Bus policy
+  ansible.builtin.command:
+    argv:
+      - "{{ container_binary }}"
+      - run
+      - --rm
+      - --entrypoint=cat
+      - "{{ ceph_docker_registry }}/{{ ceph_docker_image }}:{{ ceph_docker_image_tag }}"
+      - /etc/dbus-1/system.d/org.ganesha.nfsd.conf
+  register: ceph_nfs_dbus_policy
+  changed_when: false
+  check_mode: false
+
+- name: NFS gateways | install the D-Bus policy
+  ansible.builtin.copy:
+    content: "{{ ceph_nfs_dbus_policy.stdout }}\n"
+    dest: /etc/dbus-1/system.d/org.ganesha.nfsd.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: ceph_nfs_dbus_policy_install
+
+- name: NFS gateways | reload the D-Bus policy  # noqa: no-handler
+  ansible.builtin.systemd:
+    name: dbus
+    state: reloaded
+  when: ceph_nfs_dbus_policy_install.changed
+
+- name: NFS gateways | prepare upstream Ganesha configuration
+  ansible.builtin.import_role:
+    name: ceph-nfs
+    tasks_from: start_nfs.yml
+  vars:
+    ceph_nfs_dynamic_exports: true
+    ceph_nfs_rados_backend: false
+    ceph_nfs_enable_service: false
+    nfs_file_gw: false
+    nfs_obj_gw: false
+    ganesha_core_param_overrides: "Protocols = 4;"
+    idmap_conf_overrides:
+      General:
+        Domain: "{{ company_domain }}"
+    ceph_nfs_docker_extra_env: >-
+      -v {{ ceph_nfs_selinux_krb5_dir }}/krb5.conf:/etc/krb5.conf:ro
+      -v {{ ceph_nfs_selinux_krb5_dir }}/krb5.keytab:/etc/krb5.keytab:ro
+      -v /run/rpcbind.sock:/run/rpcbind.sock
+    ganesha_conf_overrides: |
+      NFSv4 {
+        IdmapConf = "/etc/ganesha/idmap.conf";
+      }
+      RGW {
+        ceph_conf = "/etc/ceph/{{ cluster }}.conf";
+        cluster = "{{ cluster }}";
+        name = "client.rgw.{{ ansible_facts['hostname'] }}";
+      }
+
+- name: NFS gateways | provision and configure exports
+  ansible.builtin.import_tasks: exports-nfs.yml
+
+- name: NFS gateways | start Ganesha
+  ansible.builtin.systemd:
+    name: "ceph-nfs@{{ ceph_nfs_service_suffix | default(ansible_facts['hostname']) }}"
+    state: started
+    enabled: true
+    masked: false
+    daemon_reload: true
+
+- name: NFS gateways | apply pending daemon changes
+  ansible.builtin.meta: flush_handlers
+
+- name: NFS gateways | wait for NFS to listen
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 2049
+    timeout: 60
+    msg: "Ganesha did not listen on port 2049; inspect the service logs and SELinux policy."

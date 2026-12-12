@@ -2,6 +2,60 @@
 - name: Monitors | prepare daemon configuration
   ansible.builtin.import_tasks: daemon-prerequisites.yml
 
-- name: Monitors | deploy monitors
+- name: Monitors | require a successful container status check
+  ansible.builtin.assert:
+    that:
+      - ceph_mon_container_stat.rc == 0
+    fail_msg: "Unable to inspect the monitor container on {{ inventory_hostname }}."
+
+- name: Monitors | select the local monitor command
+  ansible.builtin.set_fact:
+    container_exec_cmd: "{{ container_binary }} exec ceph-mon-{{ ansible_facts['hostname'] }}"
+
+- name: Monitors | inspect local monitor initialization
+  ansible.builtin.import_tasks: monitor-storage.yml
+  vars:
+    ceph_monitor_storage_path: "/var/lib/ceph/mon/{{ cluster }}-{{ monitor_name }}"
+
+- name: Monitors | initialize new monitors
+  ansible.builtin.include_role:
+    name: ceph-mon
+    tasks_from: deploy_monitors.yml
+  when:
+    - not handler_mon_status | bool
+    - not ceph_monitor_storage.results[0].stat.exists
+    - not switch_to_containers | default(false) | bool
+
+- name: Monitors | start monitors
   ansible.builtin.import_role:
     name: ceph-mon
+    tasks_from: start_monitor.yml
+
+- name: Monitors | reconcile initial keys
+  ansible.builtin.import_role:
+    name: ceph-mon
+    tasks_from: ceph_keys.yml
+  when: not switch_to_containers | default(false) | bool
+
+- name: Monitors | secure the cluster
+  ansible.builtin.import_role:
+    name: ceph-mon
+    tasks_from: secure_cluster.yml
+  when:
+    - secure_cluster | bool
+    - inventory_hostname == groups[mon_group_name] | first
+
+- name: Monitors | reconcile cluster configuration
+  ceph_config:
+    action: set
+    who: "{{ item.0.key }}"
+    option: "{{ item.1.key }}"
+    value: "{{ item.1.value }}"
+  run_once: true
+  when:
+    - item.1.value is defined
+    - item.1.value != omit
+  loop: "{{ ceph_cluster_conf | dict2dict }}"
+  environment:
+    CEPH_CONTAINER_IMAGE: "{{ ceph_docker_registry }}/{{ ceph_docker_image }}:{{ ceph_docker_image_tag }}"
+    CEPH_CONTAINER_BINARY: "{{ container_binary }}"

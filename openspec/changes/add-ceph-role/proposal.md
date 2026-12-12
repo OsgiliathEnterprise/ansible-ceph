@@ -9,7 +9,7 @@ The platform has no replicated shared-storage backend for its VM and Kubernetes 
 - Complete the `ansible/roles/tcharl.ceph/` role (scaffolded from `role-templates/vm`), wrapping pinned upstream **ceph-ansible `stable-9.0`** (`3e582329b0433c8a91b3f69c7709714c7e5824a2`) and its bundled Ansible modules/plugins (`radosgw_user`, `ceph_pool`, `ceph_crush_rule`, `ceph_key`, `ips_in_ranges`) plus `openstack.config_template`.
 - Pool raw logical volumes across storage hosts via `tcharl.ansible_volumes` (`lvm_groups[].lvmetanames[]` marked `ceph_osd: true`, optional `ceph_class`) and translate them into `ceph-osd`'s `lvm_volumes` (`data`, `data_vg`, `crush_device_class`) and `crush_rules` contracts.
 - Introduce a cluster-level, host-decorrelated `ceph_exports` DSL alongside `ceph_s3_users`:
-  - `type: s3`: creates RGW users via `ceph-ansible`'s `radosgw_user` module and provisions S3 buckets and subbucket prefixes (with optional bucket/subbucket scoping and storage class).
+  - `type: s3`: creates RGW users via `ceph-ansible`'s `radosgw_user` module and provisions S3 buckets and subbucket prefixes (with optional bucket/subbucket scoping and bucket placement target). Clients select object storage classes.
   - `type: nfs`: creates dedicated NFS-Ganesha dynamic export blocks (`/etc/ganesha/export.d/<export_name>.conf` via `ceph_nfs_dynamic_exports: true`) backed by either CephFS (`backend: cephfs`, pre-creating the backing directory) or an RGW bucket (`backend: rgw`) at operator-chosen `pseudo_path`s.
 - Enforce mandatory FreeIPA/IdM governance across the role by bridging with existing platform roles:
   - Host enrollment and forward/reverse DNS via `tcharl.ansible_securehost` and `tcharl.ansible_nameserver`.

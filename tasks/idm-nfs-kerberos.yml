@@ -1,0 +1,70 @@
+---
+- name: NFS Kerberos | create the gateway service principal
+  freeipa.ansible_freeipa.ipaservice:
+    ipaadmin_password: "{{ company_realm_password }}"
+    name: "nfs/{{ inventory_hostname }}"
+  delegate_to: "{{ groups[idm_group] | first }}"
+  no_log: true
+
+- name: NFS Kerberos | prepare a private temporary credential cache
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: ceph-nfs-krb5-
+  register: ceph_nfs_krb5_tmp
+  changed_when: false
+
+- name: NFS Kerberos | validate or enroll the keytab
+  environment:
+    KRB5CCNAME: "FILE:{{ ceph_nfs_krb5_tmp.path }}/cache"
+    LC_ALL: C
+  block:
+    - name: NFS Kerberos | inspect the system keytab
+      ansible.builtin.stat:
+        path: /etc/krb5.keytab
+      register: ceph_nfs_keytab
+
+    - name: NFS Kerberos | validate the gateway principal
+      ansible.builtin.command:
+        argv: [kinit, -k, -t, /etc/krb5.keytab, "nfs/{{ inventory_hostname }}"]
+      register: ceph_nfs_keytab_validation
+      changed_when: false
+      failed_when: false
+      when: ceph_nfs_keytab.stat.exists
+      no_log: true
+
+    - name: NFS Kerberos | enroll the gateway principal
+      when: not ceph_nfs_keytab.stat.exists or ceph_nfs_keytab_validation.rc | default(1) != 0
+      block:
+        - name: NFS Kerberos | obtain an isolated administrator ticket
+          community.general.krb_ticket:
+            principal: admin
+            password: "{{ company_realm_password }}"
+            cache_name: "{{ ceph_nfs_krb5_tmp.path }}/cache"
+          changed_when: false
+          no_log: true
+
+        - name: NFS Kerberos | add the gateway key to the system keytab
+          ansible.builtin.command:
+            argv:
+              - ipa-getkeytab
+              - -s
+              - "{{ hostvars[groups[idm_group] | first].hostname | default(groups[idm_group] | first) }}"
+              - -p
+              - "nfs/{{ inventory_hostname }}"
+              - -k
+              - /etc/krb5.keytab
+          changed_when: true
+          no_log: true
+          notify: Restart ceph nfss
+
+        - name: NFS Kerberos | validate the enrolled key
+          ansible.builtin.command:
+            argv: [kinit, -k, -t, /etc/krb5.keytab, "nfs/{{ inventory_hostname }}"]
+          changed_when: false
+          no_log: true
+  always:
+    - name: NFS Kerberos | remove the temporary credential cache
+      ansible.builtin.file:
+        path: "{{ ceph_nfs_krb5_tmp.path }}"
+        state: absent
+      changed_when: false

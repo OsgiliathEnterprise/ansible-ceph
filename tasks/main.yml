@@ -16,5 +16,3 @@
 
 # Role-specific tasks go here (import/include task files, or inline tasks).
 
-- name: Asserts
-  ansible.builtin.import_tasks: asserts.yml
