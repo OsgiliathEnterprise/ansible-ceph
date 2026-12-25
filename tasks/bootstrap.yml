@@ -35,6 +35,8 @@
 - name: Bootstrap | configure infrastructure
   ansible.builtin.import_role:
     name: ceph-infra
+  vars:
+    ntp_service_enabled: "{{ ceph_ntp_service_enabled | default(false) }}"
 
 - name: Bootstrap | load Ceph handlers
   ansible.builtin.import_role:

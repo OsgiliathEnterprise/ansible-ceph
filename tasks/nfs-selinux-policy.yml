@@ -12,7 +12,16 @@
       - checkpolicy
       - m4
     state: present
-  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+  when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
+
+- name: NFS SELinux | create the gateway policy source directory
+  ansible.builtin.file:
+    path: /usr/local/src/ceph-nfs-selinux
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
 
 - name: NFS SELinux | deploy the gateway policy source
   ansible.builtin.copy:
@@ -21,7 +30,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+  when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
   register: ceph_nfs_selinux_source
 
 - name: NFS SELinux | check whether the module is loaded
@@ -30,7 +39,7 @@
   register: ceph_nfs_selinux_list
   changed_when: false
   check_mode: false
-  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+  when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
 
 # No native Ansible module compiles SELinux policy sources; checkmodule /
 # semodule_package via the selinux-policy-devel Makefile is the supported
@@ -43,8 +52,9 @@
       rm -rf tmp ceph_nfs_gateway.pp
       make -f /usr/share/selinux/devel/Makefile ceph_nfs_gateway.pp
       semodule -i ceph_nfs_gateway.pp
+  changed_when: true
   when:
-    - ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+    - ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
     - not ansible_check_mode
     - ceph_nfs_selinux_source.changed
       or 'ceph_nfs_gateway' not in ceph_nfs_selinux_list.stdout_lines
@@ -59,11 +69,11 @@
     mode: "0700"
 
 - name: NFS SELinux | declare the container file context
-  ansible.posix.sefcontext:
+  community.general.sefcontext:
     target: '{{ ceph_nfs_selinux_krb5_dir }}(/.*)?'
     setype: container_file_t
     state: present
-  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+  when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
 
 - name: NFS SELinux | stage the Kerberos configuration for the container
   ansible.builtin.copy:
@@ -93,4 +103,4 @@
       {{ ceph_nfs_selinux_krb5_dir }}/krb5.keytab
   register: ceph_nfs_selinux_restorecon
   changed_when: "'Relabeled' in ceph_nfs_selinux_restorecon.stdout"
-  when: ansible_facts['selinux']['status'] in ['enforcing', 'permissive']
+  when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'

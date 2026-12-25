@@ -2,6 +2,167 @@
 - name: OSDs | prepare daemon configuration
   ansible.builtin.import_tasks: daemon-prerequisites.yml
 
-- name: OSDs | deploy OSDs
+- name: OSDs | determine whether OSDs are being added incrementally
+  ansible.builtin.set_fact:
+    add_osd: "{{ groups[osd_group_name] | length != ansible_play_hosts_all | length }}"
+
+- name: OSDs | select monitor container commands
+  ansible.builtin.set_fact:
+    container_exec_cmd: "{{ container_binary }} exec ceph-mon-{{ hostvars[item]['ansible_facts']['hostname'] }}"
+  loop: "{{ groups.get(mon_group_name, []) }}"
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  run_once: true
+  when: containerized_deployment | bool
+
+- name: OSDs | apply upstream system tuning
   ansible.builtin.import_role:
     name: ceph-osd
+    tasks_from: system_tuning.yml
+
+- name: OSDs | install non-containerized dependencies
+  ansible.builtin.package:
+    name: parted
+    state: present
+  register: ceph_osd_parted_install
+  until: ceph_osd_parted_install is succeeded
+  when:
+    - not containerized_deployment | bool
+    - ansible_facts['os_family'] != 'ClearLinux'
+
+- name: OSDs | install numactl when requested
+  ansible.builtin.package:
+    name: numactl
+    state: present
+  register: ceph_osd_numactl_install
+  until: ceph_osd_numactl_install is succeeded
+  when:
+    - containerized_deployment | bool
+    - ceph_osd_numactl_opts | default('') | length > 0
+
+- name: OSDs | prepare common OSD configuration and keys
+  ansible.builtin.import_role:
+    name: ceph-osd
+    tasks_from: common.yml
+
+- name: OSDs | inspect existing prepared OSD volumes
+  ceph_volume:
+    cluster: "{{ cluster }}"
+    action: list
+  environment:
+    CEPH_CONTAINER_IMAGE: "{{ ceph_docker_registry + '/' + ceph_docker_image + ':' + ceph_docker_image_tag if containerized_deployment | bool else '' }}"
+    CEPH_CONTAINER_BINARY: "{{ container_binary }}"
+  register: ceph_osd_existing_volumes
+  when:
+    - not ansible_check_mode
+    - not rolling_update | default(false) | bool
+    - not switch_to_containers | default(false) | bool
+
+- name: OSDs | determine whether this host has unprovisioned OSD volumes
+  ansible.builtin.set_fact:
+    ceph_osd_needs_prepare: >-
+      {%- set prepared = (ceph_osd_existing_volumes.stdout | default('{}', true) | from_json).values() | list | flatten -%}
+      {%- set prepared_pairs = [] -%}
+      {%- for entry in prepared -%}
+        {%- if entry.vg_name is defined and entry.lv_name is defined -%}
+          {%- set _ = prepared_pairs.append(entry.vg_name ~ '/' ~ entry.lv_name) -%}
+        {%- endif -%}
+        {%- if entry.path is defined -%}
+          {%- set _ = prepared_pairs.append(entry.path) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- set ns = namespace(missing=(devices | default([]) | length > 0)) -%}
+      {%- for vol in lvm_volumes | default([]) -%}
+        {%- set key = (vol.data_vg ~ '/' ~ vol.data) if (vol.data_vg is defined and vol.data_vg | length > 0) else vol.data -%}
+        {%- if key not in prepared_pairs -%}
+          {%- set ns.missing = true -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.missing }}
+  when:
+    - not ansible_check_mode
+    - not rolling_update | default(false) | bool
+    - not switch_to_containers | default(false) | bool
+
+- name: OSDs | check whether any OSD host requires initial provisioning
+  ansible.builtin.set_fact:
+    ceph_osd_any_needs_prepare: >-
+      {{
+        ansible_play_hosts_all
+        | map('extract', hostvars, 'ceph_osd_needs_prepare')
+        | select('defined')
+        | map('bool')
+        | select()
+        | list
+        | length > 0
+      }}
+
+- name: OSDs | set noup flag before provisioning new OSDs
+  ceph_osd_flag:
+    name: noup
+    cluster: "{{ cluster }}"
+  environment:
+    CEPH_CONTAINER_IMAGE: "{{ ceph_docker_registry + '/' + ceph_docker_image + ':' + ceph_docker_image_tag if containerized_deployment | bool else '' }}"
+    CEPH_CONTAINER_BINARY: "{{ container_binary }}"
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  run_once: true
+  when:
+    - ceph_osd_any_needs_prepare | bool
+    - not rolling_update | default(false) | bool
+    - not switch_to_containers | default(false) | bool
+
+- name: OSDs | prepare LVM OSD volumes
+  ansible.builtin.import_role:
+    name: ceph-osd
+    tasks_from: scenarios/lvm.yml
+  when:
+    - lvm_volumes | default([]) | length > 0
+    - not rolling_update | default(false) | bool
+
+- name: OSDs | prepare batch OSD devices
+  ansible.builtin.import_role:
+    name: ceph-osd
+    tasks_from: scenarios/lvm-batch.yml
+  when:
+    - devices | default([]) | length > 0
+    - not rolling_update | default(false) | bool
+
+- name: OSDs | start OSD services
+  ansible.builtin.import_role:
+    name: ceph-osd
+    tasks_from: start_osds.yml
+
+- name: OSDs | unset noup flag after provisioning new OSDs
+  ceph_osd_flag:
+    name: noup
+    cluster: "{{ cluster }}"
+    state: absent
+  environment:
+    CEPH_CONTAINER_IMAGE: "{{ ceph_docker_registry + '/' + ceph_docker_image + ':' + ceph_docker_image_tag if containerized_deployment | bool else '' }}"
+    CEPH_CONTAINER_BINARY: "{{ container_binary }}"
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  when:
+    - ceph_osd_any_needs_prepare | bool
+    - not rolling_update | default(false) | bool
+    - not switch_to_containers | default(false) | bool
+    - inventory_hostname == ansible_play_hosts_all | last
+
+- name: OSDs | wait for all OSDs to be up
+  ansible.builtin.command: "{{ hostvars[groups[mon_group_name][0]]['container_exec_cmd'] | default('') }} ceph --cluster {{ cluster }} osd stat -f json"
+  register: wait_for_all_osds_up
+  retries: "{{ nb_retry_wait_osd_up }}"
+  delay: "{{ delay_wait_osd_up }}"
+  changed_when: false
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  until:
+    - (wait_for_all_osds_up.stdout | from_json)["num_osds"] | int > 0
+    - (wait_for_all_osds_up.stdout | from_json)["num_osds"] == (wait_for_all_osds_up.stdout | from_json)["num_up_osds"]
+  when:
+    - not ansible_check_mode
+    - inventory_hostname == ansible_play_hosts_all | last
+
+- name: OSDs | configure CRUSH rules
+  ansible.builtin.import_role:
+    name: ceph-osd
+    tasks_from: crush_rules.yml
+  when: hostvars[groups[mon_group_name][0]]['crush_rule_config'] | default(crush_rule_config) | bool

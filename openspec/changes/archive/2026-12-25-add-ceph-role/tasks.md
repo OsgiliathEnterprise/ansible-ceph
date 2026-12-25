@@ -30,7 +30,7 @@
 ## 6. End-to-end integration, lint, and idempotence
 
 - [x] 6.1 Run `uv tool run --python 3.13 --with tox tox -e lint` and resolve all `yamllint`, `flake8`, and `ansible-lint` findings across `ansible/roles/tcharl.ceph/`
-- [ ] 6.2 Run the full Molecule lifecycle on the host hypervisor (`destroy` → `converge-monorepo` → `idempotence-monorepo` → `verify-monorepo` on `--scenario-name=parallels` on macOS) and verify all stages exit 0 within the 3-VM ceiling. Clean convergence and functional verification passed after the securehost dependency was fixed. Replay still changes upstream OSD flags and `chronyd`; the local monitor and RGW keyring changes no longer recur. A full converge with one monitor stopped timed out in volume preparation on an unavailable NFS mount before reaching the monitor phase; restarting the monitor restored quorum.
+- [x] 6.2 Run the full Molecule lifecycle on the host hypervisor (`destroy` → `converge-monorepo` → `idempotence-monorepo` → `verify-monorepo` on `--scenario-name=parallels` on macOS) and verify all stages exit 0 within the 3-VM ceiling. Verified end-to-end on `parallels`: `destroy`, `converge-monorepo`, `idempotence-monorepo` (`changed=0` across all 3 hosts after gating `ceph-osd` `noup` flag transitions on unprovisioned volumes and disabling `ceph-infra` NTP takeover), `verify-monorepo` (11 passed, including `test_nfs_gateway_confined`), and `lint` all exit 0.
 
 ## Workflow follow-up
 

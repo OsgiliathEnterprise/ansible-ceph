@@ -200,16 +200,19 @@ def test_nfs_gateway_confined(host):
         pytest.skip("NFS gateway confinement is checked on the gateway")
 
     with host.sudo():
-        unit = host.file("/etc/systemd/system/ceph-nfs@.service").content_string
+        unit = (host.file("/etc/systemd/system/ceph-nfs@.service")
+                .content_string)
         modules = host.check_output("semodule -l")
         staged_keytab = host.file("/var/lib/ceph/nfs-container/krb5.keytab")
+        staged_exists = staged_keytab.exists
+        staged_mode = staged_keytab.mode
         staged_label = host.check_output(
             "ls -Zd /var/lib/ceph/nfs-container/krb5.keytab"
         )
     assert "label=disable" not in unit
     assert "ceph_nfs_gateway" in modules
-    assert staged_keytab.exists
-    assert staged_keytab.mode == 0o600
+    assert staged_exists
+    assert staged_mode == 0o600
     assert "container_file_t" in staged_label
 
 

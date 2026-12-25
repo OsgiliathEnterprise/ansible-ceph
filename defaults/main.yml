@@ -37,6 +37,8 @@ osd_pool_default_size: 2
 osd_pool_default_min_size: 1
 osd_pool_default_pg_num: 8
 ceph_extra_conf_overrides: {}
+# Preserve host time sync (e.g. systemd-timesyncd) instead of letting ceph-infra switch to chronyd
+ceph_ntp_service_enabled: false
 
 company_domain: osgiliath.test
 idm_group: ipaservers
