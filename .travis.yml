@@ -76,7 +76,7 @@ install:
 script:
   - mv ../ansible-ceph ../tcharl.ceph
   - uv tool run --python 3.13 --from ansible-core ansible-galaxy role install -r requirements-standalone.yml
-  - uv tool run --python 3.13 --from ansible-core ansible-galaxy collection install -r requirements-collections.yml
+  - uv tool run --python 3.13 --from ansible-core ansible-galaxy collection install --no-deps -r requirements-collections.yml
   # DEPENDENCY_ENABLED=False: molecule's dependency step (molecule/kvm/molecule.yml) would
   # re-run the exact two ansible-galaxy installs above into the same default paths — pure
   # duplicate wall time. The install-phase installs above are the single source.

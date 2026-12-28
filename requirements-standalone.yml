@@ -4,24 +4,57 @@ roles:
   # ceph-handler, ceph-config, ceph-mon, ceph-mgr, ceph-osd, ceph-mds, ceph-rgw,
   # ceph-nfs, ...); there is no Galaxy collection. Pinned to the HEAD of the
   # stable-9.0 branch for deterministic deployments; bump deliberately.
-  - src: https://github.com/ceph/ceph-ansible
+  - src: git+https://github.com/ceph/ceph-ansible
     name: ceph-ansible
-    type: git
     version: 3e582329b0433c8a91b3f69c7709714c7e5824a2
   - name: tcharl.ansible_volumes
+    src: git+https://github.com/OsgiliathEnterprise/ansible-volumes.git
+    version: v2.0.14
   - name: tcharl.ansible_securehost
+    src: git+https://github.com/OsgiliathEnterprise/ansible-securehost.git
+    version: v2.0.28
   - name: tcharl.ansible_nameserver
+    src: git+https://github.com/OsgiliathEnterprise/ansible-nameserver.git
+    version: v2.0.10
   - name: tcharl.freeipa_server
+    src: git+https://github.com/OsgiliathEnterprise/freeipa_server.git
+    version: v2.1.17
   - name: tcharl.nfs_client
+    src: git+https://github.com/OsgiliathEnterprise/nfs_client.git
+    version: v2.0.10
   - name: tcharl.nfs_server
+    src: git+https://github.com/OsgiliathEnterprise/nfs_server.git
+    version: v2.0.13
   - name: tcharl.ansible_routing
+    src: git+https://github.com/OsgiliathEnterprise/ansible_routing.git
+    version: v0.1.12
   - name: tcharl.ansible_hostname
+    src: git+https://github.com/OsgiliathEnterprise/ansible_hostname.git
+    version: v0.0.12
   - name: tcharl.etchost_append
+    src: git+https://github.com/OsgiliathEnterprise/etchost_append.git
+    version: v2.0.6
   - name: tcharl.fail2ban
+    src: git+https://github.com/OsgiliathEnterprise/fail2ban.git
+    version: v1.0.6
   - name: robertdebock.bootstrap
+    src: git+https://github.com/robertdebock/ansible-role-bootstrap.git
+    version: 7.7.0
   - name: robertdebock.core_dependencies
+    src: git+https://github.com/robertdebock/ansible-role-core_dependencies.git
+    version: 2.7.0
   - name: robertdebock.reboot
+    src: git+https://github.com/robertdebock/ansible-role-reboot.git
+    version: 3.8.0
   - name: robertdebock.fail2ban
+    src: git+https://github.com/robertdebock/ansible-role-fail2ban.git
+    version: 5.6.0
   - name: robertdebock.epel
+    src: git+https://github.com/robertdebock/ansible-role-epel.git
+    version: 4.6.0
   - name: geerlingguy.ntp
+    src: git+https://github.com/geerlingguy/ansible-role-ntp.git
+    version: 4.0.1
   - name: mrlesmithjr.manage_lvm
+    src: git+https://github.com/mrlesmithjr/ansible-manage-lvm.git
+    version: v0.2.14
