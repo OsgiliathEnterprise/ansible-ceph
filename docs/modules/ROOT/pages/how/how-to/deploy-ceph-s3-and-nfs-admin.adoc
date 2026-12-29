@@ -1,0 +1,144 @@
+= Deploy Containerized Ceph, S3 RGW & NFS-Ganesha
+:page-persona: admin
+:description: How to declare raw LVM OSDs, run the staged tcharl.ceph daemon phases, and expose FreeIPA-secured S3 (:8443) and Kerberos NFS-Ganesha exports.
+:keywords: deploy ceph ansible podman, ceph_exports s3 nfs, ceph_s3_users, tcharl.ceph playbook
+
+[.lead]
+This operator guide shows how to prepare dedicated LVM OSD volumes, converge the containerized Ceph daemon phases (`mons`, `mgrs`, `osds`, `mdss`), and publish FreeIPA-trusted S3 (`rgws`) and Kerberos NFSv4 (`nfss`) exports with `tcharl.ceph`.
+
+NOTE: The `rgws.yml` and `nfss.yml` gateway phases are marked experimental while full lifecycle coverage matures; Kerberos mounts and S3 HTTPS operations are verified on SELinux-enforcing hosts.
+
+== Prerequisites
+
+* Target hosts are organized into `ceph` and daemon subgroups (`mons`, `mgrs`, `osds`, and optionally `mdss`, `rgws`, `nfss`) and enrolled in FreeIPA (`tcharl.ansible_securehost`) with `/etc/ipa/ca.crt` present. Use at least **3 monitors** for production HA (2 monitors require both nodes online for quorum).
+* Every `osds` host has dedicated, expendable raw block devices (e.g. `/dev/sdb`) with **no** existing filesystem or mountpoint.
+* `company_realm_password` (and optional `ceph_rgw_ldap_password` or explicit S3 keys) are stored in Ansible Vault — never committed in plaintext.
+
+== Steps
+
+=== 1. Declare Raw OSD Volumes & Cluster Exports in Inventory
+
+Define `lvm_groups` for every `osds` host in inventory/group variables (so all OSD classes are visible when CRUSH rules are derived), alongside cluster-wide `ceph_s3_users` and `ceph_exports`:
+
+[source,yaml]
+----
+manage_lvm: true
+lvm_groups:
+  - vgname: ceph_osds
+    disks: [/dev/sdb]
+    create: true
+    lvmetanames:
+      - lvname: osd_data
+        size: 8G
+        create: true
+        ceph_osd: true
+        ceph_class: hdd
+
+ceph_s3_users:
+  - uid: bucket-owner
+    display_name: Bucket owner
+  - uid: reports-user
+    display_name: Reports user
+
+ceph_exports:
+  - type: s3
+    export_name: platform-data
+    s3_user: bucket-owner
+  - type: s3
+    export_name: reports
+    parent_bucket: platform-data
+    prefix: reports
+    s3_user: reports-user
+    scoped_bucket_policy: true
+  - type: nfs
+    export_name: shared-files
+    backend: cephfs
+    pseudo_path: /shared-files
+  - type: nfs
+    export_name: shared-objects
+    backend: rgw
+    s3_bucket: platform-data
+    pseudo_path: /shared-objects
+----
+
+IMPORTANT: If you enable `ceph_rgw_ldap_enabled: true` (`ldaps://` `ceph_rgw_ldap_uri`, `ceph_rgw_ldap_bind_dn`, `ceph_rgw_ldap_search_dn`), declare those variables cluster-wide across all Ceph daemon plays so later phases rendering `ceph.conf` preserve the RGW LDAP settings.
+
+=== 2. Execute the Ordered Preparation & Daemon Phases
+
+Create a Ceph deployment playbook executing the preparation role followed by each daemon phase in dependency order (`rgws` and `nfss` run with `serial: 1`, with `nfss` after `rgws` in the same playbook run):
+
+[source,yaml]
+----
+- name: Prepare LVM OSDs and CRUSH rules
+  hosts: ceph
+  roles:
+    - role: tcharl.ceph
+
+- name: Bootstrap Podman and Ceph facts
+  hosts: ceph
+  become: true
+  tasks:
+    - ansible.builtin.include_role:
+        name: tcharl.ceph
+        tasks_from: bootstrap.yml
+
+- name: Deploy Monitors, Managers, OSDs, and MDS
+  hosts: mons
+  become: true
+  tasks:
+    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: mons.yml }
+
+- name: Deploy Managers
+  hosts: mgrs
+  become: true
+  tasks:
+    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: mgrs.yml }
+
+- name: Deploy OSDs
+  hosts: osds
+  become: true
+  tasks:
+    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: osds.yml }
+
+- name: Deploy CephFS MDS
+  hosts: mdss
+  become: true
+  tasks:
+    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: mdss.yml }
+
+- name: Deploy FreeIPA S3 RADOS Gateways
+  hosts: rgws
+  become: true
+  serial: 1
+  tasks:
+    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: rgws.yml }
+
+- name: Deploy Kerberos NFS-Ganesha Gateways
+  hosts: nfss
+  become: true
+  serial: 1
+  tasks:
+    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: nfss.yml }
+----
+
+To automount the resulting Kerberos NFSv4 exports on client hosts with `tcharl.nfs_client`, set `nfs_mountpoints[].host` to the `nfss` gateway FQDN and `mountpoints[].remote` to the export's `pseudo_path` (e.g. `/shared-files`).
+
+== Verification
+
+. On a monitor node, inspect containerized daemon status, quorum, OSD tree, and generated `ceph-<class>` CRUSH rules:
++
+[source,bash]
+----
+sudo podman ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}"
+sudo podman exec ceph-mon-$(hostname -s) ceph -s
+sudo podman exec ceph-mon-$(hostname -s) ceph osd crush rule ls
+----
++
+. Verify FreeIPA-trusted HTTPS reachability on the S3 RADOS Gateway (`:8443`):
++
+[source,bash]
+----
+curl --cacert /etc/ipa/ca.crt -I https://<rgw-fqdn>:8443/
+----
++
+. On an enrolled `tcharl.nfs_client` consumer with a valid Kerberos ticket (`kinit <ipa-user>`), trigger the `autofs` mountpoint and verify read/write I/O under `sec=krb5p`.

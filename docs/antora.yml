@@ -1,0 +1,11 @@
+name: ceph
+title: Ceph Distributed Storage
+version: ~
+nav:
+  - modules/ROOT/nav.adoc
+asciidoc:
+  attributes:
+    page-story-phase: optional
+    page-story-order: '41'
+    page-story-step: '3.2'
+    page-role-name: tcharl.ceph

@@ -1,0 +1,9 @@
+* xref:index.adoc[Overview (Why · What · How)]
+* xref:toc.adoc[Table of Contents]
+* Why
+** xref:why/explanation/unified-idm-governed-object-and-file-storage.adoc[Unified IdM-Governed S3 & Kerberos NFS Storage]
+* What
+** xref:what/explanation/podman-daemons-crush-rgw-ganesha-architecture.adoc[Containerized Daemons, CRUSH Rules, RGW & Ganesha Architecture]
+* How
+** xref:how/how-to/deploy-ceph-s3-and-nfs-admin.adoc[Deploy Containerized Ceph, S3 RGW & NFS-Ganesha]
+** xref:how/reference/role-variables.adoc[Role Variables Reference]

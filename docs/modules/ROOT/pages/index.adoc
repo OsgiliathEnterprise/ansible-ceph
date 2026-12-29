@@ -1,0 +1,39 @@
+= Ceph Distributed Storage (`tcharl.ceph`)
+:description: Podman-containerized Ceph cluster (mons, mgrs, osds, mdss) with device-class CRUSH rules, FreeIPA-TLS S3 RADOS Gateways, and Kerberos NFS-Ganesha exports.
+:keywords: ceph ansible podman, ceph rgw freeipa s3, nfs ganesha kerberos selinux, ceph crush_rules lvm, tcharl.ceph
+
+[.lead]
+include::partial$pitch.adoc[]
+
+== Why — Value & Lifecycle Position
+
+* **Replicated multi-protocol storage beyond single-node NFS:** Extends Osgiliath (`3.2` optional service) when workloads require replicated RADOS pools, S3-compatible object buckets (with prefix-scoped IAM policies or LDAPS auth), and Kerberos-protected NFSv4 gateways backed by CephFS subvolumes or RGW buckets.
+* **First-class FreeIPA & SELinux integration:** Mints RGW `:8443` TLS certificates from a dedicated FreeIPA lightweight sub-CA (`ceph-<domain>`) and runs NFS-Ganesha inside an SELinux-enforcing `container_t` domain (`ceph_nfs_gateway` policy module) without ever disabling container labels.
+* Rationale: xref:why/explanation/unified-idm-governed-object-and-file-storage.adoc[Unified IdM-Governed S3 & Kerberos NFS Storage].
+
+== What — Illustrated Architecture
+
+image::architecture.svg[tcharl.ceph containerized daemons, CRUSH rules, S3 RGW, and NFS-Ganesha pipeline]
+
+`tcharl.ceph` bridges `tcharl.ansible_volumes` raw LVM declarations (`ceph_osd: true`) to staged, group-scoped `ceph-ansible` Podman phases (`bootstrap.yml` → `mons.yml` → `mgrs.yml` → `osds.yml` → `mdss.yml` → `rgws.yml` → `nfss.yml`). See xref:what/explanation/podman-daemons-crush-rgw-ganesha-architecture.adoc[Containerized Daemons, CRUSH Rules, RGW & Ganesha Architecture].
+
+== How — Quick Usage & Configuration
+
+[source,yaml]
+----
+ceph_s3_users:
+  - uid: bucket-owner
+    display_name: Bucket owner
+ceph_exports:
+  - type: s3
+    export_name: platform-data
+    s3_user: bucket-owner
+  - type: nfs
+    export_name: shared-files
+    backend: cephfs
+    pseudo_path: /shared-files
+----
+
+* Step-by-step recipe: xref:how/how-to/deploy-ceph-s3-and-nfs-admin.adoc[Deploy containerized Ceph, S3 RGW & NFS-Ganesha]
+* Variables: xref:how/reference/role-variables.adoc[Role variables reference]
+* Full index: xref:toc.adoc[Fragment Table of Contents]

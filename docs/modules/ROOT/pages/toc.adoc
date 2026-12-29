@@ -1,0 +1,18 @@
+= Table of Contents — Ceph Distributed Storage
+:description: Complete Diataxis index for the tcharl.ceph Antora documentation fragment.
+
+[.lead]
+Browse all documentation articles for `tcharl.ceph` organized by **Why**, **What**, and **How**.
+
+== Why — Value & Rationale
+
+* **Explanation:** xref:why/explanation/unified-idm-governed-object-and-file-storage.adoc[Unified IdM-Governed S3 & Kerberos NFS Storage]
+
+== What — Architecture
+
+* **Explanation:** xref:what/explanation/podman-daemons-crush-rgw-ganesha-architecture.adoc[Containerized Daemons, CRUSH Rules, RGW & Ganesha Architecture]
+
+== How — Operations & Reference
+
+* **How-To Guide:** xref:how/how-to/deploy-ceph-s3-and-nfs-admin.adoc[Deploy Containerized Ceph, S3 RGW & NFS-Ganesha]
+* **Reference:** xref:how/reference/role-variables.adoc[Role Variables Reference]

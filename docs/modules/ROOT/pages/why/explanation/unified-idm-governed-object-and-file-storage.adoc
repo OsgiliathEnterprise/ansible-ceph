@@ -1,0 +1,12 @@
+= Unified IdM-Governed S3 & Kerberos NFS Storage
+:description: Why tcharl.ceph pairs Podman-containerized Ceph daemons with FreeIPA PKI, Kerberos NFS-Ganesha, and raw LVM volume validation.
+:keywords: ceph vs single node nfs, freeipa ceph rgw kerberos ganesha, selinux container_t nfs ganesha
+
+[.lead]
+While `tcharl.nfs_server` covers single-node LVM-backed NFSv4 shares on `datastore`, stateful platforms often outgrow single-host disks or need S3 object APIs alongside POSIX filesystems under the same FreeIPA identity boundary.
+
+== Key Design Decisions
+
+* **One `lvm_groups` contract across the monorepo:** Instead of maintaining separate disk inventory schemas, `tcharl.ceph` consumes `tcharl.ansible_volumes` `lvm_groups` entries flagged `ceph_osd: true` (and optional `ceph_class`), asserting at the gate that OSD LVs have no filesystem, mountpoint, or thin-pool metadata before translating them into `lvm_volumes` and cluster-wide `ceph-<class>` CRUSH rules.
+* **Podman isolation with bounded compact-lab memory:** Pins `quay.io/ceph/ceph:v19.2.0` (`aes` CephX keys, dashboard disabled, `ceph_ntp_service_enabled: false` so `systemd-timesyncd` is not replaced by `chronyd`) and caps OSD (`1536m`) and RGW (`1024m`) memory so multi-daemon clusters fit comfortably on homelab or CI VMs.
+* **SELinux-enforcing Kerberos gateways:** Rather than running NFS-Ganesha privileged with `--security-opt label=disable`, `tcharl.ceph` compiles a minimal `ceph_nfs_gateway` SELinux policy module (for host D-Bus and `rpcbind` sockets) and stages `/etc/krb5.keytab` copies into `container_file_t`-labelled `/var/lib/ceph/nfs-container`, keeping `container_t` confinement intact.
