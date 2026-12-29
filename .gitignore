@@ -1,4 +1,10 @@
-.idea
+.idea/*
+!.idea/.gitignore
+!.idea/misc.xml
+!.idea/modules.xml
+!.idea/*.iml
+!.idea/pyProjectModel.xml
+!.idea/vcs.xml
 .cache
 .poetry
 .tox
@@ -9,3 +15,4 @@ dist
 molecule/default/tests/__pycache__
 molecule/kvm/tests/__pycache__
 molecule/parallels/tests/__pycache__
+.molecule-domain.*

@@ -23,7 +23,7 @@ driver:
   provider:
     name: virtualbox
 platforms:
-  - name: idm.osgiliath.test
+  - name: idm.${MOLECULE_DOMAIN:-ceph.test}
     box: ${TESTBOX:-fedora-cloud-44-virtualbox}
     box_url: ${TESTBOX_URL:-https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Vagrant-VirtualBox-44-1.7.x86_64.vagrant.virtualbox.box}
     provider_options:
@@ -34,7 +34,7 @@ platforms:
         auto_config: true
         network_name: private_network
     groups: ["ipaservers"]
-  - name: ceph-node-1.osgiliath.test
+  - name: ceph-node-1.${MOLECULE_DOMAIN:-ceph.test}
     box: ${TESTBOX:-fedora-cloud-44-virtualbox}
     box_url: ${TESTBOX_URL:-https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Vagrant-VirtualBox-44-1.7.x86_64.vagrant.virtualbox.box}
     provider_options:
@@ -51,7 +51,7 @@ platforms:
         auto_config: true
         network_name: private_network
     groups: ["ceph", "mons", "mgrs", "osds", "mdss", "rgws", "nfss"]
-  - name: ceph-node-2.osgiliath.test
+  - name: ceph-node-2.${MOLECULE_DOMAIN:-ceph.test}
     box: ${TESTBOX:-fedora-cloud-44-virtualbox}
     box_url: ${TESTBOX_URL:-https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Vagrant-VirtualBox-44-1.7.x86_64.vagrant.virtualbox.box}
     provider_options:

@@ -150,7 +150,7 @@
   any_errors_fatal: true
   vars:
     company_realm_password: "123ADMin"
-    company_domain: osgiliath.test
+    company_domain: "{{ lookup('env', 'MOLECULE_DOMAIN') | default('ceph.test', true) }}"
     idm_group: ipaservers
     standalone_role: false
     configure_nfs: true

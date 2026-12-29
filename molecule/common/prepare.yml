@@ -8,7 +8,7 @@
     secure_logs: false
     skip_hostname_assert: true
     skip_nameserver_assert: true
-    company_domain: osgiliath.test
+    company_domain: "{{ lookup('env', 'MOLECULE_DOMAIN') | default('ceph.test', true) }}"
     company_realm_password: "123ADMin"
     company_ad_password: "123ADmPass"
   tasks:

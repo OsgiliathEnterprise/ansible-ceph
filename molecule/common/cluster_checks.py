@@ -1,8 +1,12 @@
 """Molecule assertions for the containerized Ceph cluster."""
 
 import json
+import os
 
 import pytest
+
+DOMAIN = os.environ.get("MOLECULE_DOMAIN", "ceph.test")
+REALM = DOMAIN.upper()
 
 
 def _node_name(host):
@@ -67,7 +71,7 @@ def test_rgw_https(host):
     response = host.check_output(
         "curl --silent --show-error --max-time 30 --cacert /etc/ipa/ca.crt "
         "--output /dev/null --write-out '%{http_code}' "
-        "https://ceph-node-1.osgiliath.test:8443/"
+        f"https://ceph-node-1.{DOMAIN}:8443/"
     )
     assert response in ("200", "403")
 
@@ -89,7 +93,7 @@ def test_rgw_ldap_configuration(host):
     with host.sudo():
         config = host.file("/etc/ceph/ceph.conf").content_string
     assert "rgw_s3_auth_use_ldap = True" in config
-    assert "rgw_ldap_uri = ldaps://idm.osgiliath.test" in config
+    assert f"rgw_ldap_uri = ldaps://idm.{DOMAIN}" in config
     assert "rgw_ldap_secret = /etc/ceph/rgw-ldap-secret" in config
 
 
@@ -106,9 +110,11 @@ from botocore.exceptions import ClientError
 
 with open('/etc/ceph-s3-test-credentials.json', encoding='utf-8') as stream:
     credentials = json.load(stream)
+
+
 def s3(uid):
     return boto3.client(
-        's3', endpoint_url='https://ceph-node-1.osgiliath.test:8443',
+        's3', endpoint_url='https://ceph-node-1.__DOMAIN__:8443',
         aws_access_key_id=credentials[uid]['access_key'],
         aws_secret_access_key=credentials[uid]['secret_key'],
         verify='/etc/ipa/ca.crt', region_name='us-east-1',
@@ -140,7 +146,7 @@ try:
 finally:
     for key in keys:
         client.delete_object(Bucket=bucket, Key=key)
-"""
+""".replace("__DOMAIN__", DOMAIN)
     with host.sudo():
         host.check_output("/usr/bin/python3 -c %s", script)
 
@@ -158,13 +164,15 @@ from botocore.exceptions import ClientError
 
 with open('/etc/ceph-s3-ldap-test-credentials.json', encoding='utf-8') as f:
     credentials = json.load(f)
+
+
 def s3(password):
     token = base64.b64encode(json.dumps({'RGW_TOKEN': {
         'version': 1, 'type': 'ldap',
         'id': credentials['username'], 'key': password,
     }}).encode()).decode()
     return boto3.client(
-        's3', endpoint_url='https://ceph-node-1.osgiliath.test:8443',
+        's3', endpoint_url='https://ceph-node-1.__DOMAIN__:8443',
         aws_access_key_id=token, aws_secret_access_key='',
         verify='/etc/ipa/ca.crt', region_name='us-east-1',
         config=Config(
@@ -178,7 +186,7 @@ except ClientError as error:
     assert error.response['ResponseMetadata']['HTTPStatusCode'] == 403
 else:
     raise AssertionError('Invalid LDAP credentials were accepted')
-"""
+""".replace("__DOMAIN__", DOMAIN)
     with host.sudo():
         host.check_output("/usr/bin/python3 -c %s", script)
 
@@ -191,8 +199,8 @@ def test_nfs_gateway_identity(host):
         assert host.service("ceph-nfs@ceph-node-1").is_running
         keytab = host.check_output("klist -k /etc/krb5.keytab")
         idmap = host.file("/etc/ganesha/idmap.conf").content_string
-    assert "nfs/ceph-node-1.osgiliath.test@OSGILIATH.TEST" in keytab
-    assert "Domain = osgiliath.test" in idmap
+    assert f"nfs/ceph-node-1.{DOMAIN}@{REALM}" in keytab
+    assert f"Domain = {DOMAIN}" in idmap
 
 
 def test_nfs_gateway_confined(host):
@@ -229,10 +237,11 @@ import uuid
 import boto3
 from botocore.config import Config
 
+
 with open('/etc/ceph-s3-test-credentials.json', encoding='utf-8') as stream:
     credentials = json.load(stream)['ceph-test']
 s3 = boto3.client(
-    's3', endpoint_url='https://ceph-node-1.osgiliath.test:8443',
+    's3', endpoint_url='https://ceph-node-1.__DOMAIN__:8443',
     aws_access_key_id=credentials['access_key'],
     aws_secret_access_key=credentials['secret_key'],
     verify='/etc/ipa/ca.crt', region_name='us-east-1',
@@ -249,7 +258,7 @@ for directory, pseudo, check_s3 in (
         ['findmnt', '-n', '-o', 'SOURCE,OPTIONS', '--target', directory],
         text=True,
     )
-    assert 'ceph-node-1.osgiliath.test:' + pseudo in mount, mount
+    assert 'ceph-node-1.__DOMAIN__:' + pseudo in mount, mount
     assert 'sec=krb5p' in mount, mount
     path = os.path.join(directory, name)
     try:
@@ -265,6 +274,6 @@ for directory, pseudo, check_s3 in (
     finally:
         if os.path.exists(path):
             os.unlink(path)
-"""
+""".replace("__DOMAIN__", DOMAIN)
     with host.sudo():
         host.check_output("/usr/bin/python3 -c %s", script)

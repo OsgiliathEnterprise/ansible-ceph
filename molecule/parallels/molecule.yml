@@ -22,7 +22,7 @@ driver:
   provider:
     name: parallels
 platforms:
-  - name: idm.osgiliath.test
+  - name: idm.${MOLECULE_DOMAIN:-ceph.test}
     box: ${TESTBOX:-bento/fedora-43}
     instance_raw_config_args:
       - "vm.boot_timeout = 900"
@@ -34,7 +34,7 @@ platforms:
         auto_config: true
         network_name: private_network
     groups: ["ipaservers"]
-  - name: ceph-node-1.osgiliath.test
+  - name: ceph-node-1.${MOLECULE_DOMAIN:-ceph.test}
     box: ${TESTBOX:-bento/fedora-43}
     instance_raw_config_args:
       - "vm.boot_timeout = 900"
@@ -48,7 +48,7 @@ platforms:
         auto_config: true
         network_name: private_network
     groups: ["ceph", "mons", "mgrs", "osds", "mdss", "rgws", "nfss"]
-  - name: ceph-node-2.osgiliath.test
+  - name: ceph-node-2.${MOLECULE_DOMAIN:-ceph.test}
     box: ${TESTBOX:-bento/fedora-43}
     instance_raw_config_args:
       - "vm.boot_timeout = 900"
