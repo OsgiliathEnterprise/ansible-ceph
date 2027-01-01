@@ -40,7 +40,9 @@
       {{ [container_binary, 'exec', 'ceph-mon-' ~ hostvars[groups[mon_group_name][0]].ansible_facts.hostname,
           'ceph', 'fs', 'subvolume', 'create', cephfs, item.export_name] +
          (['--pool_layout', item.storage_class] if item.storage_class is defined else []) +
-         (['--mode', item.mode | string] if item.mode is defined else []) }}
+         (['--mode', item.mode | string] if item.mode is defined else []) +
+         (['--uid', item.uid | string] if item.uid is defined else []) +
+         (['--gid', item.gid | string] if item.gid is defined else []) }}
   delegate_to: "{{ groups[mon_group_name][0] }}"
   loop: "{{ ceph_nfs_cephfs_exports }}"
   loop_control:
@@ -65,23 +67,102 @@
   loop: "{{ ceph_nfs_cephfs_exports }}"
   loop_control:
     label: "{{ item.export_name }}"
-  register: ceph_nfs_subvolume_info
+  register: ceph_nfs_subvolume_before
   changed_when: false
 
-- name: NFS exports | validate CephFS pool placement and record paths
+- name: NFS exports | validate CephFS pool placement before reconciliation
+  ansible.builtin.assert:
+    that:
+      - item.item.storage_class is not defined or (item.stdout | from_json).data_pool == item.item.storage_class
+    fail_msg: "CephFS subvolume {{ item.item.export_name }} has different pool placement."
+  loop: "{{ ceph_nfs_subvolume_before.results }}"
+  loop_control:
+    label: "{{ item.item.export_name }}"
+
+- name: NFS exports | reconcile declared CephFS subvolume identity
+  ansible.builtin.command:
+    argv: >-
+      {{ [container_binary, 'exec', 'ceph-mon-' ~ hostvars[groups[mon_group_name][0]].ansible_facts.hostname,
+          'ceph', 'fs', 'subvolume', 'create', cephfs, item.item.export_name]
+         + ['--uid', ceph_nfs_desired_uid | string]
+         + ['--gid', ceph_nfs_desired_gid | string]
+         + ['--mode', ceph_nfs_desired_mode | string] }}
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  loop: "{{ ceph_nfs_subvolume_before.results }}"
+  loop_control:
+    label: "{{ item.item.export_name }}"
+  vars:
+    ceph_nfs_current_info: "{{ item.stdout | from_json }}"
+    ceph_nfs_desired_uid: "{{ item.item.uid | default(ceph_nfs_current_info.uid) }}"
+    ceph_nfs_desired_gid: "{{ item.item.gid | default(ceph_nfs_current_info.gid) }}"
+    ceph_nfs_desired_mode: >-
+      {{ item.item.mode | default('%04o' | format((ceph_nfs_current_info.mode | int) % 4096), true) }}
+  # The read-only comparison gates this command. Omitting pool and quota
+  # options preserves those existing fields when Ceph reapplies identity.
+  when:
+    - item.item.uid is defined or item.item.gid is defined or item.item.mode is defined
+    - >-
+      (ceph_nfs_desired_uid | int != ceph_nfs_current_info.uid | int) or
+      (ceph_nfs_desired_gid | int != ceph_nfs_current_info.gid | int) or
+      (ceph_nfs_desired_mode | int(base=8) != (ceph_nfs_current_info.mode | int) % 4096)
+  register: ceph_nfs_subvolume_reconcile
+  changed_when: true
+
+- name: NFS exports | determine whether any CephFS subvolume was reconciled
+  ansible.builtin.set_fact:
+    ceph_nfs_subvolume_was_reconciled: >-
+      {{ (ceph_nfs_subvolume_reconcile.results | default([])
+          | selectattr('changed', 'defined')
+          | selectattr('changed')
+          | list | length) > 0 }}
+
+- name: NFS exports | inspect reconciled CephFS subvolumes
+  ansible.builtin.command:
+    argv:
+      - "{{ container_binary }}"
+      - exec
+      - "ceph-mon-{{ hostvars[groups[mon_group_name][0]].ansible_facts.hostname }}"
+      - ceph
+      - fs
+      - subvolume
+      - info
+      - "{{ cephfs }}"
+      - "{{ item.export_name }}"
+      - --format=json
+  delegate_to: "{{ groups[mon_group_name][0] }}"
+  loop: "{{ ceph_nfs_cephfs_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+  register: ceph_nfs_subvolume_info
+  changed_when: false
+  when: ceph_nfs_subvolume_was_reconciled | bool
+
+- name: NFS exports | select post-reconciliation CephFS subvolume facts
+  ansible.builtin.set_fact:
+    ceph_nfs_subvolume_effective_results: >-
+      {{ ceph_nfs_subvolume_info.results
+         if (ceph_nfs_subvolume_was_reconciled | bool)
+         else ceph_nfs_subvolume_before.results }}
+
+- name: NFS exports | validate CephFS subvolume state and preserved metadata
   ansible.builtin.assert:
     that:
       - item.item.storage_class is not defined or (item.stdout | from_json).data_pool == item.item.storage_class
       - item.item.mode is not defined or (item.stdout | from_json).mode | int % 4096 == item.item.mode | int(base=8)
-    fail_msg: "CephFS subvolume {{ item.item.export_name }} has different pool placement or permissions."
-  loop: "{{ ceph_nfs_subvolume_info.results }}"
+      - item.item.uid is not defined or (item.stdout | from_json).uid | int == item.item.uid | int
+      - item.item.gid is not defined or (item.stdout | from_json).gid | int == item.item.gid | int
+      - (item.stdout | from_json).data_pool == (ceph_nfs_subvolume_before.results[ceph_nfs_info_index].stdout | from_json).data_pool
+      - (item.stdout | from_json).get('bytes_quota') == (ceph_nfs_subvolume_before.results[ceph_nfs_info_index].stdout | from_json).get('bytes_quota')
+    fail_msg: "CephFS subvolume {{ item.item.export_name }} has unexpected identity, permissions, pool placement, or quota metadata."
+  loop: "{{ ceph_nfs_subvolume_effective_results }}"
   loop_control:
+    index_var: ceph_nfs_info_index
     label: "{{ item.item.export_name }}"
 
 - name: NFS exports | record CephFS subvolume paths
   ansible.builtin.set_fact:
     ceph_nfs_cephfs_paths: "{{ ceph_nfs_cephfs_paths | combine({item.item.export_name: (item.stdout | from_json).path}) }}"
-  loop: "{{ ceph_nfs_subvolume_info.results }}"
+  loop: "{{ ceph_nfs_subvolume_effective_results }}"
   loop_control:
     label: "{{ item.item.export_name }}"
 

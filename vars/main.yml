@@ -6,8 +6,8 @@ container_package_name: podman
 container_service_name: podman
 ceph_origin: repository
 ceph_repository: community
-ceph_stable_release: squid
-# Ceph 19.2.0 cannot decode ceph-ansible's newer aes256k key format.
+ceph_stable_release: umbrella
+# Use aes CephX key encoding for compatibility with ceph-ansible key modules.
 ceph_key_type: aes
 yes_i_know: true
 dashboard_enabled: false

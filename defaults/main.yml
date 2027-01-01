@@ -10,7 +10,7 @@ role_prerequisite_pip_modules: []
 # Use explicit versions for all Ceph daemon images.
 ceph_image_registry: quay.io
 ceph_image_name: ceph/ceph
-ceph_image_tag: v19.2.0
+ceph_image_tag: v21.2.2
 ceph_public_network: >-
   {{ (ansible_facts['default_ipv4']['network'] ~ '/' ~
       ansible_facts['default_ipv4']['netmask']) | ansible.utils.ipaddr('network/prefix') }}
@@ -30,15 +30,26 @@ ceph_s3_users: []
 ceph_exports: []
 ceph_s3_ca_bundle: /etc/ipa/ca.crt
 ceph_nfs_selinux_krb5_dir: /var/lib/ceph/nfs-container
+ceph_nfs_allow_set_io_flusher_fail: false
 ceph_osd_memory_target: 1073741824
 ceph_osd_memory_limit: 1536m
 ceph_rgw_memory_limit: 1024m
-osd_pool_default_size: 2
+osd_pool_default_size: 1
 osd_pool_default_min_size: 1
 osd_pool_default_pg_num: 8
 ceph_extra_conf_overrides: {}
 # Preserve host time sync (e.g. systemd-timesyncd) instead of letting ceph-infra switch to chronyd
 ceph_ntp_service_enabled: false
+
+# Manage Ceph daemon firewall rules via tcharl.ansible_routing and keep daemon
+# traffic in the same trusted zone as Kubernetes cluster traffic.
+ceph_manage_firewall: true
+ceph_mon_firewall_zone: trusted
+ceph_mgr_firewall_zone: trusted
+ceph_osd_firewall_zone: trusted
+ceph_rgw_firewall_zone: trusted
+ceph_mds_firewall_zone: trusted
+ceph_nfs_firewall_zone: trusted
 
 company_domain: osgiliath.test
 idm_group: ipaservers

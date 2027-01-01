@@ -1,8 +1,11 @@
 ---
+- name: NFS Kerberos | load the derived gateway identity
+  ansible.builtin.import_tasks: facts.yml
+
 - name: NFS Kerberos | create the gateway service principal
   freeipa.ansible_freeipa.ipaservice:
     ipaadmin_password: "{{ company_realm_password }}"
-    name: "nfs/{{ inventory_hostname }}"
+    name: "{{ ceph_nfs_principal }}"
   delegate_to: "{{ groups[idm_group] | first }}"
   no_log: true
 
@@ -25,7 +28,7 @@
 
     - name: NFS Kerberos | validate the gateway principal
       ansible.builtin.command:
-        argv: [kinit, -k, -t, /etc/krb5.keytab, "nfs/{{ inventory_hostname }}"]
+        argv: [kinit, -k, -t, /etc/krb5.keytab, "{{ ceph_nfs_principal }}"]
       register: ceph_nfs_keytab_validation
       changed_when: false
       failed_when: false
@@ -50,7 +53,7 @@
               - -s
               - "{{ hostvars[groups[idm_group] | first].hostname | default(groups[idm_group] | first) }}"
               - -p
-              - "nfs/{{ inventory_hostname }}"
+              - "{{ ceph_nfs_principal }}"
               - -k
               - /etc/krb5.keytab
           changed_when: true
@@ -59,7 +62,7 @@
 
         - name: NFS Kerberos | validate the enrolled key
           ansible.builtin.command:
-            argv: [kinit, -k, -t, /etc/krb5.keytab, "nfs/{{ inventory_hostname }}"]
+            argv: [kinit, -k, -t, /etc/krb5.keytab, "{{ ceph_nfs_principal }}"]
           changed_when: false
           no_log: true
   always:

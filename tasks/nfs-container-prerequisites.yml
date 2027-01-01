@@ -1,17 +1,26 @@
 ---
 - name: NFS prerequisites | define gateway keyrings
   ansible.builtin.set_fact:
-    ceph_nfs_keyrings:
-      - name: "client.rgw.{{ ansible_facts['hostname'] }}"
-        path: "/var/lib/ceph/radosgw/{{ cluster }}-rgw.{{ ansible_facts['hostname'] }}/keyring"
-        caps:
-          mon: allow r
-          osd: allow rwx tag rgw *=*
-      - name: "client.nfs.{{ ansible_facts['hostname'] }}"
-        path: "/var/lib/ceph/radosgw/{{ cluster }}-nfs.{{ ansible_facts['hostname'] }}/keyring"
-        caps:
-          mon: allow r
-          osd: allow rw pool=.nfs
+    ceph_nfs_keyrings: >-
+      {{
+        (
+          [{
+            'name': 'client.rgw.' ~ ansible_facts['hostname'],
+            'path': '/var/lib/ceph/radosgw/' ~ cluster ~ '-rgw.' ~ ansible_facts['hostname'] ~ '/keyring',
+            'caps': {
+              'mon': 'allow r',
+              'osd': 'allow rwx tag rgw *=*'
+            }
+          }] if (ceph_nfs_has_rgw_exports | default(false) | bool) else []
+        ) + [{
+          'name': 'client.nfs.' ~ ansible_facts['hostname'],
+          'path': '/var/lib/ceph/radosgw/' ~ cluster ~ '-nfs.' ~ ansible_facts['hostname'] ~ '/keyring',
+          'caps': {
+            'mon': 'allow r',
+            'osd': 'allow rw pool=.nfs'
+          }
+        }]
+      }}
 
 - name: NFS prerequisites | create gateway keyring directories
   ansible.builtin.file:

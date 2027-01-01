@@ -8,13 +8,27 @@
         export_name: files
         backend: cephfs
         pseudo_path: /files
+        uid: 842600005
+        gid: 842600005
+        anonymous_uid: 842600005
+        anonymous_gid: 842600005
+        allowed_clients:
+          - 192.168.1.0/24
+          - 192.168.2.10
       - type: nfs
         export_name: objects
         backend: rgw
         s3_bucket: example-bucket
-        insecure: true
+        security: none
+      - type: nfs
+        export_name: integrity
+        backend: cephfs
+        pseudo_path: /integrity
+        security: krb5i
+        squash: All_Squash
     ceph_nfs_cephfs_paths:
       files: /volumes/_nogroup/files/example
+      integrity: /volumes/_nogroup/integrity/example
   tasks:
     - name: Register the test gateway
       ansible.builtin.add_host:
@@ -40,8 +54,14 @@
         that:
           - "'Path = \"/volumes/_nogroup/files/example\";' in rendered"
           - "'Pseudo = \"/files\";' in rendered"
-          - "'SecType = krb5,krb5i,krb5p;' in rendered"
+          - "'SecType = krb5p;' in rendered"
+          - "'Root_Squash;' in rendered"
+          - "'Anonymous_Uid = 842600005;' in rendered"
+          - "'Anonymous_Gid = 842600005;' in rendered"
           - "'Name = CEPH;' in rendered"
+          - "'Access_Type = None;' in rendered"
+          - "'CLIENT {' in rendered"
+          - "'Clients = 192.168.1.0/24, 192.168.2.10;' in rendered"
       vars:
         item: "{{ ceph_nfs_exports[0] }}"
         ceph_nfs_export_index: 0
@@ -56,9 +76,24 @@
           - "'Name = RGW;' in rendered"
           - "'Access_Key_Id = \"example-access\";' in rendered"
           - "'Secret_Access_Key = \"example-secret\";' in rendered"
+          - "'Access_Type = RW;' in rendered"
+          - "'Anonymous_Uid' not in rendered"
+          - "'Anonymous_Gid' not in rendered"
+          - "'CLIENT {' not in rendered"
       vars:
         item: "{{ ceph_nfs_exports[1] }}"
         ceph_nfs_export_index: 1
+        rendered: "{{ lookup('ansible.builtin.template', '../templates/nfs-export.conf.j2') }}"
+
+    - name: Check the Kerberos integrity export
+      ansible.builtin.assert:
+        that:
+          - "'SecType = krb5i;' in rendered"
+          - "'Squash = All_Squash;' in rendered"
+          - "'Name = CEPH;' in rendered"
+      vars:
+        item: "{{ ceph_nfs_exports[2] }}"
+        ceph_nfs_export_index: 2
         rendered: "{{ lookup('ansible.builtin.template', '../templates/nfs-export.conf.j2') }}"
 
     - name: Check the export index
@@ -66,5 +101,6 @@
         that:
           - "'%include /etc/ganesha/export.d/files.conf' in rendered"
           - "'%include /etc/ganesha/export.d/objects.conf' in rendered"
+          - "'%include /etc/ganesha/export.d/integrity.conf' in rendered"
       vars:
         rendered: "{{ lookup('ansible.builtin.template', '../templates/nfs-index.conf.j2') }}"

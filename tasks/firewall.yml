@@ -1,0 +1,94 @@
+---
+- name: Firewall | derive zone port rules for active Ceph daemon groups
+  ansible.builtin.set_fact:
+    ceph_firewalld_zones: >-
+      {%- set zones = {} -%}
+      {%- set sources = ceph_public_network.split(',') | map('trim') | reject('equalto', '') | list -%}
+      {%- set ns = namespace(source_bound=false) -%}
+      {%- set role_specs = [
+        {
+          'active': (mon_group_name | default('mons')) in group_names,
+          'zone': ceph_mon_firewall_zone,
+          'ports': [3300, 6789],
+          'ranges': []
+        },
+        {
+          'active': (mgr_group_name | default('mgrs')) in group_names,
+          'zone': ceph_mgr_firewall_zone,
+          'ports': [],
+          'ranges': ['6800-7300']
+        },
+        {
+          'active': (osd_group_name | default('osds')) in group_names,
+          'zone': ceph_osd_firewall_zone,
+          'ports': [],
+          'ranges': ['6800-7300']
+        },
+        {
+          'active': (mds_group_name | default('mdss')) in group_names,
+          'zone': ceph_mds_firewall_zone,
+          'ports': [],
+          'ranges': ['6800-7300']
+        },
+        {
+          'active': (rgw_group_name | default('rgws')) in group_names,
+          'zone': ceph_rgw_firewall_zone,
+          'ports': [ceph_rgw_https_port | int],
+          'ranges': []
+        },
+        {
+          'active': (nfs_group_name | default('nfss')) in group_names,
+          'zone': ceph_nfs_firewall_zone,
+          'ports': [2049, 111],
+          'ranges': []
+        }
+      ] -%}
+      {%- for spec in role_specs if spec.active -%}
+        {%- set entry = zones.get(spec.zone, {'ports': [], 'ranges': [], 'sources': []}) -%}
+        {%- set bind_sources = (sources if (spec.zone != 'public' and not ns.source_bound) else []) -%}
+        {%- if bind_sources | length > 0 -%}
+          {%- set ns.source_bound = true -%}
+        {%- endif -%}
+        {%- set _ = zones.update({
+          spec.zone: {
+            'ports': (entry.ports + spec.ports) | unique | list,
+            'ranges': (entry.ranges + spec.ranges) | unique | list,
+            'sources': (entry.sources + bind_sources) | unique | list
+          }
+        }) -%}
+      {%- endfor -%}
+      {%- set rendered = [] -%}
+      {%- for zname, zdata in zones.items() -%}
+        {%- set zobj = {'name': zname} -%}
+        {%- if zdata.sources | length > 0 -%}
+          {%- set ns_src = namespace(items=[]) -%}
+          {%- for s in zdata.sources -%}
+            {%- set _ = ns_src.items.append({'source': s}) -%}
+          {%- endfor -%}
+          {%- set _ = zobj.update({'enabled_sources': ns_src.items}) -%}
+        {%- endif -%}
+        {%- if zdata.ports | length > 0 -%}
+          {%- set ns_pts = namespace(items=[]) -%}
+          {%- for p in zdata.ports -%}
+            {%- set _ = ns_pts.items.append({'port': p, 'protocol': 'tcp'}) -%}
+          {%- endfor -%}
+          {%- set _ = zobj.update({'enabled_ports': ns_pts.items}) -%}
+        {%- endif -%}
+        {%- if zdata.ranges | length > 0 -%}
+          {%- set ns_rng = namespace(items=[]) -%}
+          {%- for r in zdata.ranges -%}
+            {%- set _ = ns_rng.items.append({'port_range': r, 'protocol': 'tcp'}) -%}
+          {%- endfor -%}
+          {%- set _ = zobj.update({'enabled_port_ranges': ns_rng.items}) -%}
+        {%- endif -%}
+        {%- set _ = rendered.append(zobj) -%}
+      {%- endfor -%}
+      {{ rendered }}
+
+- name: Firewall | configure Ceph daemon firewall zones
+  ansible.builtin.include_role:
+    name: tcharl.ansible_routing
+  vars:
+    firewalld_become: true
+    firewalld_zones: "{{ ceph_firewalld_zones }}"
+  when: ceph_firewalld_zones | length > 0

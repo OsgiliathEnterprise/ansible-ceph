@@ -4,5 +4,5 @@
 
 - name: Metadata servers | deploy metadata servers
   ansible.builtin.import_role:
-    # Galaxy installs the pinned repository's ceph-mds role at this root.
+    # The pinned repository's root ceph-ansible role is the MDS role.
     name: ceph-ansible

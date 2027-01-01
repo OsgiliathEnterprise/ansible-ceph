@@ -6,6 +6,7 @@
   vars: &idm_vars
     standalone_role: false
     secure_logs: false
+    firewalld_zone: public
     skip_hostname_assert: true
     skip_nameserver_assert: true
     company_domain: "{{ lookup('env', 'MOLECULE_DOMAIN') | default('ceph.test', true) }}"
@@ -35,14 +36,10 @@
         name: tcharl.ansible_nameserver
       vars: *idm_vars
 
-- name: Prepare Ceph hosts
+- name: Bootstrap Python and gather facts on Ceph hosts in parallel
   hosts: ceph
   become: true
   gather_facts: false
-  serial: 1
-  vars:
-    <<: *idm_vars
-    hostname: "{{ inventory_hostname }}"
   tasks:
     # Bootstrap Python before Ansible package modules can run.
     - name: Install Python prerequisites on Ceph hosts
@@ -57,6 +54,15 @@
     - name: Gather Ceph host facts
       ansible.builtin.setup:
 
+- name: Enroll Ceph hosts in IdM
+  hosts: ceph
+  become: true
+  gather_facts: false
+  serial: 1
+  vars:
+    <<: *idm_vars
+    hostname: "{{ inventory_hostname }}"
+  tasks:
     - name: Enroll Ceph host in IdM
       ansible.builtin.include_role:
         name: tcharl.ansible_securehost

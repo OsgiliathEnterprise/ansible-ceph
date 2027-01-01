@@ -1,0 +1,79 @@
+---
+# Fedora-only system, dependency, and CPU validation for containerized Ceph Umbrella.
+- name: Fail on unsupported ansible version (1.X)
+  ansible.builtin.fail:
+    msg: "Ansible version must be >= 2.x, please update!"
+  when: ansible_version.major | int < 2
+
+- name: Fail on unsupported ansible version
+  ansible.builtin.fail:
+    msg: "Ansible version must be between 2.16 and 2.22!"
+  when: ansible_version.minor | int not in [16, 17, 18, 19, 20, 21, 22]
+
+- name: Require Umbrella-compatible ceph-ansible role defaults
+  ansible.builtin.assert:
+    that:
+      - ceph_release_num.umbrella | default(0) | int == 21
+    fail_msg: >-
+      The resolved ceph-ansible role does not support Ceph Umbrella.
+      Install the pinned requirements revision and ensure its role path
+      precedes any older checkout.
+
+- name: Require an explicit Ceph container image tag
+  ansible.builtin.assert:
+    that:
+      - ceph_image_registry | default('') | length > 0
+      - ceph_image_name | default('') | length > 0
+      - ceph_image_tag | default('') | length > 0
+      - ceph_image_tag | lower != 'latest'
+    fail_msg: >-
+      Set explicit non-empty ceph_image_registry, ceph_image_name, and
+      ceph_image_tag values (latest is not allowed).
+
+- name: Fail on unsupported system
+  ansible.builtin.fail:
+    msg: "System not supported {{ ansible_facts['system'] }}"
+  when: ansible_facts['system'] not in ['Linux']
+
+- name: Fail on unsupported architecture
+  ansible.builtin.fail:
+    msg: "Architecture not supported {{ ansible_facts['architecture'] }}"
+  when: ansible_facts['architecture'] not in ['x86_64', 'aarch64']
+
+- name: Fail on unsupported distribution
+  ansible.builtin.fail:
+    msg: "Distribution not supported {{ ansible_facts['distribution'] }} (Fedora is required)"
+  when: ansible_facts['distribution'] != 'Fedora'
+
+- name: Fail if systemd is not present
+  ansible.builtin.fail:
+    msg: "Systemd must be present"
+  when: ansible_facts['service_mgr'] != 'systemd'
+
+- name: Read CPU flags on x86_64 hosts
+  ansible.builtin.slurp:
+    src: "{{ ceph_cpuinfo_path | default('/proc/cpuinfo') }}"
+  register: ceph_system_cpuinfo
+  check_mode: false
+  when: ansible_facts['architecture'] == 'x86_64'
+
+- name: Require x86-64-v3 CPU features on x86_64 hosts
+  ansible.builtin.assert:
+    that:
+      - >-
+        (ceph_system_cpuinfo.content | b64decode)
+        | regex_search('(?m)^flags\s+:.*\s' ~ item ~ '(?:\s|$)') is not none
+    fail_msg: >-
+      The x86_64 host CPU lacks the required x86-64-v3 feature '{{ item }}'
+      needed by Ceph Umbrella container images.
+  loop:
+    - avx
+    - avx2
+    - bmi1
+    - bmi2
+    - f16c
+    - fma
+    - lzcnt
+    - movbe
+    - sse4_2
+  when: ansible_facts['architecture'] == 'x86_64'

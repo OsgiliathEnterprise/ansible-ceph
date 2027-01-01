@@ -1,132 +1,25 @@
 ---
-- name: Converge
-  hosts: all
-  any_errors_fatal: true
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  vars:
-    standalone_role: false
-    manage_lvm: true
-    lvm_groups:
-      - vgname: ceph_osds
-        disks:
-          - "{{ ceph_test_osd_disk }}"
-        create: true
-        lvmetanames:
-          - lvname: osd_data
-            size: 8G
-            create: true
-            ceph_osd: true
-            ceph_class: hdd
-  roles:
-    - role: tcharl.ceph
+- name: Deploy Ceph cluster across inventory groups
+  ansible.builtin.import_playbook: ../../playbooks/deploy.yml
 
-- name: Bootstrap Ceph hosts
-  hosts: ceph
-  become: true
-  any_errors_fatal: true
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  tasks:
-    - name: Run Ceph bootstrap
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: bootstrap.yml
-
-- name: Deploy Ceph monitors
-  hosts: mons
-  become: true
-  any_errors_fatal: true
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  tasks:
-    - name: Run monitor phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: mons.yml
-
-- name: Deploy Ceph managers
-  hosts: mgrs
-  become: true
-  any_errors_fatal: true
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  tasks:
-    - name: Run manager phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: mgrs.yml
-
-- name: Deploy Ceph OSDs
-  hosts: osds
-  become: true
-  any_errors_fatal: true
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  tasks:
-    - name: Run OSD phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: osds.yml
-
-- name: Deploy Ceph metadata servers
-  hosts: mdss
-  become: true
-  any_errors_fatal: true
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  tasks:
-    - name: Run metadata server phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: mdss.yml
-
-- name: Deploy Ceph RADOS gateways
-  hosts: rgws
-  become: true
-  any_errors_fatal: true
-  serial: 1
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  vars:
-    company_realm_password: "123ADMin"
-  tasks:
-    - name: Run RADOS gateway phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: rgws.yml
-
-    - name: Retain the test-only LDAP credential for the remote verifier
-      ansible.builtin.set_fact:
-        ceph_test_ldap_password: "{{ company_realm_password }}"
-      no_log: true
-
-- name: Deploy Ceph NFS gateways
-  hosts: nfss
-  become: true
-  any_errors_fatal: true
-  serial: 1
-  vars_files:
-    - "{{ playbook_dir }}/../common/cluster-vars.yml"
-  vars:
-    company_realm_password: "123ADMin"
-  tasks:
-    - name: Run NFS gateway phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: nfss.yml
-
-- name: Prepare the remote S3 test client
+- name: Prepare the remote S3 and Kerberos NFSv4 test client
   hosts: ceph_nfs_consumers
   become: true
   any_errors_fatal: true
   tasks:
-    - name: Install the test client dependency
+    - name: Install S3 and NFSv4 test client dependencies
       ansible.builtin.package:
-        name: python3-boto3
+        name:
+          - python3-boto3
+          - nfs-utils
         state: present
 
-    - name: Install test credentials
+    - name: Start Kerberos GSS client service for sec=krb5p mounts
+      ansible.builtin.systemd:
+        name: rpc-gssd.service
+        state: started
+
+    - name: Install S3 test credentials
       ansible.builtin.copy:
         content: "{{ hostvars[groups['rgws'][0]].ceph_s3_user_credentials | to_json }}"
         dest: /etc/ceph-s3-test-credentials.json
@@ -135,36 +28,24 @@
         mode: "0600"
       no_log: true
 
-    - name: Install test LDAP credentials
+    - name: Install LDAP S3 test credentials
       ansible.builtin.copy:
-        content: "{{ {'username': 'admin', 'password': hostvars[groups['rgws'][0]].ceph_test_ldap_password} | to_json }}"
+        content: "{{ {'username': 'admin', 'password': company_realm_password} | to_json }}"
         dest: /etc/ceph-s3-ldap-test-credentials.json
         owner: root
         group: root
         mode: "0600"
       no_log: true
 
-- name: Configure the remote NFS client
-  hosts: ceph_nfs_consumers
-  become: true
-  any_errors_fatal: true
-  vars:
-    company_realm_password: "123ADMin"
-    company_domain: "{{ lookup('env', 'MOLECULE_DOMAIN') | default('ceph.test', true) }}"
-    idm_group: ipaservers
-    standalone_role: false
-    configure_nfs: true
-    nfs_mountpoints:
-      - host: "{{ groups['nfss'][0] }}"
-        mountpoints:
-          - local: /mnt/cephfs-test
-            remote: /cephfs-test
-          - local: /mnt/rgw-test
-            remote: /rgw-test
-  pre_tasks:
-    - name: Install automount support
-      ansible.builtin.package:
-        name: autofs
-        state: present
-  roles:
-    - role: tcharl.nfs_client
+    - name: Mount Kerberos NFSv4 exports from the Ceph gateway
+      ansible.posix.mount:
+        path: "{{ item.local }}"
+        src: "{{ groups['nfss'][0] }}:{{ item.remote }}"
+        fstype: nfs4
+        opts: rw,sec=krb5p,vers=4.2
+        state: mounted
+      loop:
+        - local: /mnt/cephfs-test
+          remote: /cephfs-test
+        - local: /mnt/rgw-test
+          remote: /rgw-test

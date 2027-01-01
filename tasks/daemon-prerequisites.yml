@@ -3,6 +3,9 @@
   ansible.builtin.import_role:
     name: ceph-defaults
 
+- name: Daemon | derive local facts
+  ansible.builtin.import_tasks: facts.yml
+
 - name: Daemon | gather Ceph facts
   ansible.builtin.import_role:
     name: ceph-facts

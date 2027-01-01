@@ -28,14 +28,20 @@
 - name: Bootstrap | verify cluster identity
   ansible.builtin.import_tasks: validate-fsid.yml
 
+# Use the vendored validation chain so Core 2.22 is not rejected by the
+# upstream system check. Rebase the two vendored files when ceph-ansible changes.
 - name: Bootstrap | validate Ceph configuration
-  ansible.builtin.import_role:
-    name: ceph-validate
+  ansible.builtin.import_tasks: ceph-validate.yml
+
+- name: Bootstrap | configure Ceph firewall rules
+  ansible.builtin.include_tasks: firewall.yml
+  when: ceph_manage_firewall | default(true) | bool
 
 - name: Bootstrap | configure infrastructure
   ansible.builtin.import_role:
     name: ceph-infra
   vars:
+    configure_firewall: false
     ntp_service_enabled: "{{ ceph_ntp_service_enabled | default(false) }}"
 
 - name: Bootstrap | load Ceph handlers

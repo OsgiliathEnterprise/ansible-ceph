@@ -6,13 +6,20 @@
     ceph_exports:
       - type: nfs
         export_name: data
-        mode: "0777"
+        mode: "0751"
+        uid: 842600005
+        gid: 842600005
+        anonymous_uid: 842600005
+        anonymous_gid: 842600005
+        # Equivalent to legacy min_ip_to_share: 192.168.1.128 with a /24 range.
+        allowed_clients:
+          - 192.168.1.0/24
       - type: nfs
         export_name: objects
         backend: rgw
         s3_bucket: test-bucket
         pseudo_path: /objects
-        insecure: true
+        security: none
   tasks:
     - name: Normalize NFS declarations
       ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
@@ -32,7 +39,143 @@
           - ceph_nfs_export_ids | unique | length == 2
           - ceph_nfs_export_ids | min >= 1
           - ceph_nfs_export_ids | max <= 65535
-          - 16895 | int % 4096 == ceph_exports[0].mode | int(base=8)
+          - 489 | int % 4096 == ceph_exports[0].mode | int(base=8)
+          - ceph_nfs_exports[0].uid == 842600005
+          - ceph_nfs_exports[0].gid == 842600005
+          - ceph_nfs_exports[0].anonymous_uid == 842600005
+          - ceph_nfs_exports[0].anonymous_gid == 842600005
+          - ceph_nfs_exports[0].allowed_clients == ['192.168.1.0/24']
+          - ceph_nfs_exports[1].security == 'none'
+          - ceph_nfs_has_rgw_exports
+
+    - name: Check CephFS-only exports disable RGW gateway flag
+      vars:
+        ceph_exports:
+          - type: nfs
+            export_name: cephfs-only
+            backend: cephfs
+            squash: All_Squash
+      block:
+        - name: Validate CephFS-only declaration
+          ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+        - name: Confirm RGW gateway flag is false
+          ansible.builtin.assert:
+            that:
+              - not ceph_nfs_has_rgw_exports
+              - ceph_nfs_exports[0].squash == 'All_Squash'
+
+    - name: Reject invalid squash declaration
+      vars:
+        ceph_exports:
+          - type: nfs
+            export_name: bad-squash
+            squash: Invalid_Squash
+      block:
+        - name: Validate invalid squash declaration
+          ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+        - name: Fail if invalid squash was accepted
+          ansible.builtin.fail:
+            msg: Invalid squash declarations must be rejected.
+      rescue:
+        - name: Confirm invalid squash was rejected
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'NFS exports | validate declarations'
+
+    - name: Normalize original NFS declarations after negative checks
+      ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+
+    - name: Reject incomplete anonymous identity
+      vars:
+        ceph_exports:
+          - type: nfs
+            export_name: incomplete-identity
+            anonymous_uid: 842600005
+      block:
+        - name: Validate incomplete identity declaration
+          ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+        - name: Fail if incomplete identity was accepted
+          ansible.builtin.fail:
+            msg: Incomplete anonymous identity declarations must be rejected.
+      rescue:
+        - name: Confirm incomplete identity was rejected
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'NFS exports | validate declarations'
+
+    - name: Reject invalid subvolume identity
+      vars:
+        ceph_exports:
+          - type: nfs
+            export_name: invalid-identity
+            uid: -1
+            gid: 842600005
+      block:
+        - name: Validate invalid identity declaration
+          ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+        - name: Fail if invalid identity was accepted
+          ansible.builtin.fail:
+            msg: Invalid subvolume identity declarations must be rejected.
+      rescue:
+        - name: Confirm invalid identity was rejected
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'NFS exports | validate declarations'
+
+    - name: Reject legacy insecure export security
+      vars:
+        ceph_exports:
+          - type: nfs
+            export_name: legacy
+            insecure: true
+      block:
+        - name: Validate legacy security declaration
+          ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+        - name: Fail if legacy security was accepted
+          ansible.builtin.fail:
+            msg: Legacy insecure declarations must be rejected.
+      rescue:
+        - name: Confirm legacy security was rejected
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'NFS exports | validate export security'
+
+    - name: Reject unsupported export security
+      vars:
+        ceph_exports:
+          - type: nfs
+            export_name: invalid-security
+            security: krb5
+      block:
+        - name: Validate unsupported security declaration
+          ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+        - name: Fail if unsupported security was accepted
+          ansible.builtin.fail:
+            msg: Unsupported export security must be rejected.
+      rescue:
+        - name: Confirm unsupported security was rejected
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'NFS exports | validate export security'
+
+    - name: Reject invalid client restrictions
+      vars:
+        ceph_exports:
+          - type: nfs
+            export_name: invalid
+            allowed_clients:
+              - not-an-ip-or-cidr
+      block:
+        - name: Validate invalid client declarations
+          ansible.builtin.include_tasks: ../tasks/validate-nfs-exports.yml
+        - name: Fail if invalid clients were accepted
+          ansible.builtin.fail:
+            msg: Invalid client restrictions must be rejected.
+      rescue:
+        - name: Confirm invalid client restrictions were rejected
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'NFS exports | validate client CIDR restrictions'
 
     - name: Reject duplicate pseudo-paths
       vars:

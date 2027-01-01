@@ -1,10 +1,12 @@
 ---
+- name: RGW certificate | load derived gateway identity
+  ansible.builtin.import_tasks: facts.yml
+
 - name: RGW certificate | define enrollment paths
   ansible.builtin.set_fact:
-    ceph_rgw_principal: "HTTP/{{ inventory_hostname }}"
     ceph_rgw_cert_directory: /etc/ceph/rgw-pki
-    ceph_rgw_ca_cache: "/tmp/ceph-rgw-{{ inventory_hostname }}-ca.ccache"
-    ceph_rgw_ca_staging: "/tmp/ceph-rgw-{{ inventory_hostname }}-ca.pem"
+    ceph_rgw_ca_cache: "/tmp/ceph-rgw-{{ ceph_host_fqdn }}-ca.ccache"
+    ceph_rgw_ca_staging: "/tmp/ceph-rgw-{{ ceph_host_fqdn }}-ca.pem"
 
 - name: RGW certificate | create the service principal
   freeipa.ansible_freeipa.ipaservice:
@@ -145,7 +147,7 @@
          or not (ceph_rgw_cert_info.valid_at.now | default(false))
          or not (ceph_rgw_cert_info.valid_at.renewal | default(false))
          or ceph_rgw_cert_info.public_key | default('') != ceph_rgw_key_info.public_key | default('')
-         or ('DNS:' ~ inventory_hostname) not in (ceph_rgw_cert_info.subject_alt_name | default([])) }}
+         or ('DNS:' ~ ceph_host_fqdn) not in (ceph_rgw_cert_info.subject_alt_name | default([])) }}
 
 - name: RGW certificate | create the private key
   community.crypto.openssl_privatekey:
@@ -160,9 +162,9 @@
   community.crypto.openssl_csr:
     path: "{{ ceph_rgw_cert_directory }}/request.csr"
     privatekey_path: "{{ ceph_rgw_cert_directory }}/key.pem"
-    common_name: "{{ inventory_hostname }}"
+    common_name: "{{ ceph_host_fqdn }}"
     subject_alt_name:
-      - "DNS:{{ inventory_hostname }}"
+      - "DNS:{{ ceph_host_fqdn }}"
     key_usage: [digitalSignature, keyEncipherment]
     extended_key_usage: [serverAuth]
   when: ceph_rgw_needs_certificate

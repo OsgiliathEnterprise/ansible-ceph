@@ -1,4 +1,21 @@
 ---
+company_domain: "{{ lookup('env', 'MOLECULE_DOMAIN') | default('ceph.test', true) }}"
+company_realm_password: "123ADMin"
+standalone_role: false
+manage_lvm: true
+ceph_test_osd_disk: "{{ lookup('env', 'CEPH_TEST_OSD_DISK') | default('/dev/sdb', true) }}"
+lvm_groups:
+  - vgname: ceph_osds
+    disks:
+      - "{{ ceph_test_osd_disk }}"
+    create: true
+    lvmetanames:
+      - lvname: osd_data
+        size: 8G
+        create: true
+        ceph_osd: true
+        ceph_class: hdd
+ceph_nfs_allow_set_io_flusher_fail: true
 ceph_rgw_ldap_enabled: true
 ceph_rgw_ldap_uri: "ldaps://{{ groups['ipaservers'][0] }}"
 ceph_rgw_ldap_bind_dn: "uid=admin,cn=users,cn=accounts,{{ 'dc=' ~ (company_domain.split('.') | join(',dc=')) }}"
@@ -32,9 +49,17 @@ ceph_exports:
     export_name: cephfs-test
     backend: cephfs
     pseudo_path: /cephfs-test
-    mode: "0777"  # Test-only writable directory.
+    security: krb5p
+    allowed_clients:
+      - "{{ hostvars[groups['ceph_nfs_consumers'][0]]['ansible_facts']['default_ipv4']['address'] }}/32"
+    uid: 1000
+    gid: 1000
+    anonymous_uid: 1000
+    anonymous_gid: 1000
+    mode: "0755"
   - type: nfs
     export_name: rgw-test
     backend: rgw
     s3_bucket: ceph-test
     pseudo_path: /rgw-test
+    security: krb5p

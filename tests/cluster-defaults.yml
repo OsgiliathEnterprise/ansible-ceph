@@ -24,9 +24,39 @@
           - ceph_key_type == 'aes'
           - container_binary == 'podman'
           - container_package_name == 'podman'
-          - ceph_docker_registry ~ '/' ~ ceph_docker_image ~ ':' ~ ceph_docker_image_tag == 'quay.io/ceph/ceph:v19.2.0'
+          - ceph_docker_registry ~ '/' ~ ceph_docker_image ~ ':' ~ ceph_docker_image_tag == 'quay.io/ceph/ceph:v21.2.2'
           - not ceph_rgw_ldap_enabled
           - "'client' not in ceph_conf_overrides"
+          - ceph_manage_firewall
+          - ceph_mon_firewall_zone == 'trusted'
+          - ceph_mgr_firewall_zone == 'trusted'
+          - ceph_osd_firewall_zone == 'trusted'
+          - ceph_rgw_firewall_zone == 'trusted'
+          - ceph_mds_firewall_zone == 'trusted'
+          - ceph_nfs_firewall_zone == 'trusted'
+
+    - name: Seed monitor cluster configuration
+      ansible.builtin.set_fact:
+        osd_pool_default_size: 1
+        osd_pool_default_min_size: 1
+        osd_pool_default_pg_num: 8
+        ceph_cluster_conf:
+          global:
+            public_network: 10.211.55.0/24
+            osd_pool_default_size: 3
+            osd_pool_default_min_size: 3
+            osd_pool_default_pg_num: 16
+
+    - name: Apply monitor pool sizing defaults
+      ansible.builtin.include_tasks: ../tasks/cluster-pool-defaults.yml
+
+    - name: Check monitor pool sizing defaults
+      ansible.builtin.assert:
+        that:
+          - ceph_cluster_conf.global.public_network == '10.211.55.0/24'
+          - ceph_cluster_conf.global.osd_pool_default_size == 1
+          - ceph_cluster_conf.global.osd_pool_default_min_size == 1
+          - ceph_cluster_conf.global.osd_pool_default_pg_num == 8
 
     - name: Validate disabled LDAP without credentials
       ansible.builtin.include_tasks: ../tasks/validate-rgw-ldap.yml
@@ -83,3 +113,15 @@
       ansible.builtin.assert:
         that:
           - ceph_public_network == '10.42.16.0/20'
+
+    - name: Derive gateway principals for a short inventory alias with hostname override
+      ansible.builtin.include_tasks: ../tasks/facts.yml
+      vars:
+        hostname: gateway.example.test
+
+    - name: Check derived host FQDN and gateway principals
+      ansible.builtin.assert:
+        that:
+          - ceph_host_fqdn == 'gateway.example.test'
+          - ceph_nfs_principal == 'nfs/gateway.example.test'
+          - ceph_rgw_principal == 'HTTP/gateway.example.test'

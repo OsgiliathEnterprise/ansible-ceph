@@ -2,6 +2,12 @@
 - name: NFS exports | select declarations
   ansible.builtin.set_fact:
     ceph_nfs_exports: "{{ ceph_exports | selectattr('type', 'equalto', 'nfs') | list }}"
+    ceph_nfs_has_rgw_exports: >-
+      {{ (ceph_exports
+          | selectattr('type', 'equalto', 'nfs')
+          | selectattr('backend', 'defined')
+          | selectattr('backend', 'equalto', 'rgw')
+          | list | length) > 0 }}
     ceph_nfs_pseudo_paths: []
     ceph_nfs_export_ids: []
 
@@ -21,14 +27,46 @@
       - item.pseudo_path | default('/' ~ item.export_name) is match('^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
       - "'/../' not in (item.pseudo_path | default('/' ~ item.export_name) ~ '/')"
       - "'/./' not in (item.pseudo_path | default('/' ~ item.export_name) ~ '/')"
-      - item.insecure is not defined or item.insecure is boolean
       - item.storage_class is not defined or item.backend | default('cephfs') == 'cephfs'
       - item.storage_class is not defined or item.storage_class is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
       - item.mode is not defined or item.mode | string is match('^0?[0-7]{3}$')
       - item.mode is not defined or item.backend | default('cephfs') == 'cephfs'
+      - (item.uid is defined) == (item.gid is defined)
+      - (item.anonymous_uid is defined) == (item.anonymous_gid is defined)
+      - item.uid is not defined or item.backend | default('cephfs') == 'cephfs'
+      - item.gid is not defined or item.backend | default('cephfs') == 'cephfs'
+      - item.anonymous_uid is not defined or item.backend | default('cephfs') == 'cephfs'
+      - item.anonymous_gid is not defined or item.backend | default('cephfs') == 'cephfs'
+      - item.uid is not defined or (item.uid | string is match('^[0-9]+$') and item.uid | int > 0)
+      - item.gid is not defined or (item.gid | string is match('^[0-9]+$') and item.gid | int > 0)
+      - item.anonymous_uid is not defined or (item.anonymous_uid | string is match('^[0-9]+$') and item.anonymous_uid | int > 0)
+      - item.anonymous_gid is not defined or (item.anonymous_gid | string is match('^[0-9]+$') and item.anonymous_gid | int > 0)
       - item.backend | default('cephfs') != 'rgw' or item.s3_bucket is defined
+      - item.squash is not defined or item.squash in ['Root_Squash', 'No_Root_Squash', 'All_Squash']
+      - item.allowed_clients is not defined or item.allowed_clients is sequence
+      - item.allowed_clients is not defined or item.allowed_clients is not string
     fail_msg: "Invalid NFS declaration {{ item.export_name }}."
   loop: "{{ ceph_nfs_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: NFS exports | validate export security
+  ansible.builtin.assert:
+    that:
+      - item.insecure is not defined
+      - item.security is not defined or item.security in ['krb5p', 'krb5i', 'none']
+    fail_msg: "NFS export {{ item.export_name }} must use security: krb5p, krb5i, or none; legacy insecure is not supported."
+  loop: "{{ ceph_nfs_exports }}"
+  loop_control:
+    label: "{{ item.export_name }}"
+
+- name: NFS exports | validate client CIDR restrictions
+  ansible.builtin.assert:
+    that:
+      - item.allowed_clients | length > 0
+      - (item.allowed_clients | map('string') | ansible.utils.ipaddr('ipv4') | length) == (item.allowed_clients | length)
+    fail_msg: "NFS export {{ item.export_name }} allowed_clients must be non-empty IPv4 addresses or CIDRs."
+  loop: "{{ ceph_nfs_exports | selectattr('allowed_clients', 'defined') | list }}"
   loop_control:
     label: "{{ item.export_name }}"
 

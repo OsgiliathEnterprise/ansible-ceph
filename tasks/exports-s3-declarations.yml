@@ -76,15 +76,13 @@
       - item.parent_bucket | length > 0
       - (item.s3_user == ceph_s3_bucket_specs[item.parent_bucket].s3_user) or scoped_policy
       - not scoped_policy or item.s3_user != ceph_s3_bucket_specs[item.parent_bucket].s3_user
-      - item.scoped_bucket_policy is not defined or item.scoped_Bucket_policy is not defined
       - item.scoped_bucket_policy is not defined or item.scoped_bucket_policy is boolean
-      - item.scoped_Bucket_policy is not defined or item.scoped_Bucket_policy is boolean
       - not scoped_policy or ('*' not in item.prefix and '?' not in item.prefix)
     fail_msg: >-
       A different prefix user requires a scoped grant; a bucket owner cannot be
-      restricted by that grant. Specify at most one scoped policy spelling.
+      restricted by that grant.
   vars:
-    scoped_policy: "{{ item.scoped_bucket_policy | default(item.scoped_Bucket_policy | default(false)) | bool }}"
+    scoped_policy: "{{ item.scoped_bucket_policy | default(false) | bool }}"
   loop: "{{ ceph_s3_exports | selectattr('parent_bucket', 'defined') | list }}"
   loop_control:
     label: "{{ item.export_name }}"
@@ -97,7 +95,7 @@
           (ceph_s3_prefixes_by_bucket[item.parent_bucket] | default([])) + [{
             'prefix': (item.prefix | trim | regex_replace('^/+|/+$', '')) ~ '/',
             'user': item.s3_user,
-            'scoped_policy': item.scoped_bucket_policy | default(item.scoped_Bucket_policy | default(false)) | bool
+            'scoped_policy': item.scoped_bucket_policy | default(false) | bool
           }]
       }) }}
   loop: "{{ ceph_s3_exports | selectattr('parent_bucket', 'defined') | list }}"

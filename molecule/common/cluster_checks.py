@@ -1,26 +1,52 @@
 """Molecule assertions for the containerized Ceph cluster."""
 
+import ipaddress
 import json
 import os
+from pathlib import Path
+import re
 
 import pytest
+import yaml
 
+COMMON_DIR = Path(__file__).resolve().parent
+ROLE_ROOT = COMMON_DIR.parents[1]
+DEFAULTS = yaml.safe_load((ROLE_ROOT / "defaults/main.yml").read_text())
+EXPECTED_IMAGE = (
+    f"{DEFAULTS['ceph_image_registry']}/"
+    f"{DEFAULTS['ceph_image_name']}:"
+    f"{DEFAULTS['ceph_image_tag']}"
+)
 DOMAIN = os.environ.get("MOLECULE_DOMAIN", "ceph.test")
 REALM = DOMAIN.upper()
 
 
 def _node_name(host):
-    return host.check_output("hostname -s")
+    return host.backend.get_hostname().split(".", 1)[0]
+
+
+def _run_remote_script(host, script_name, *args):
+    script = (COMMON_DIR / "remote_checks" / script_name).read_text(
+        encoding="utf-8"
+    )
+    placeholders = " ".join(["%s"] * len(args))
+    command = "/usr/bin/python3 -c %s" + (
+        f" {placeholders}" if placeholders else ""
+    )
+    with host.sudo():
+        return host.check_output(command, script, *args)
 
 
 def _ceph_json(host, *command):
     with host.sudo():
-        return json.loads(host.check_output(
-            "podman exec ceph-mon-ceph-node-1 ceph "
-            + " ".join(["%s"] * len(command))
-            + " -f json",
-            *command,
-        ))
+        return json.loads(
+            host.check_output(
+                "podman exec ceph-mon-ceph-node-1 ceph "
+                + " ".join(["%s"] * len(command))
+                + " -f json",
+                *command,
+            )
+        )
 
 
 def test_cluster_health(host):
@@ -30,15 +56,24 @@ def test_cluster_health(host):
     status = _ceph_json(host, "status")
     assert len(status["quorum"]) == 2
     assert status["mgrmap"]["available"]
-    osds = _ceph_json(host, "osd", "stat")
-    assert osds["num_osds"] == 2
-    assert osds["num_up_osds"] == 2
-    assert osds["num_in_osds"] == 2
-    filesystems = _ceph_json(host, "fs", "dump")["filesystems"]
-    assert any(
-        daemon["state"] == "up:active"
-        for filesystem in filesystems
-        for daemon in filesystem["mdsmap"]["info"].values()
+
+    osdmap = status["osdmap"].get("osdmap", status["osdmap"])
+    assert osdmap["num_osds"] == 2
+    assert osdmap["num_up_osds"] == 2
+    assert osdmap["num_in_osds"] == 2
+
+    pgmap = status["pgmap"]
+    pg_states = {
+        state["state_name"]: state["count"]
+        for state in pgmap.get("pgs_by_state", [])
+    }
+    assert pgmap["num_pgs"] > 0
+    assert pgmap["num_pgs"] == pg_states.get("active+clean", 0)
+
+    fsmap = status["fsmap"]
+    assert fsmap.get("up", 0) >= 1 or any(
+        daemon.get("status") == "up:active"
+        for daemon in fsmap.get("by_rank", [])
     )
 
 
@@ -53,16 +88,46 @@ def test_ceph_daemon_images(host):
     images = dict(line.split(maxsplit=1) for line in containers)
     expected_names = {f"ceph-mon-{node}"}
     if node == "ceph-node-1":
-        expected_names.update({
-            f"ceph-mgr-{node}", f"ceph-mds-{node}",
-            f"ceph-rgw-default-{node}-rgw0", f"ceph-nfs-{node}",
-        })
+        expected_names.update(
+            {
+                f"ceph-mds-{node}",
+                f"ceph-rgw-default-{node}-rgw0",
+                f"ceph-nfs-{node}",
+            }
+        )
+    else:
+        expected_names.add(f"ceph-mgr-{node}")
     assert expected_names <= images.keys()
     assert any(name.startswith("ceph-osd-") for name in images)
     assert all(
-        image == "quay.io/ceph/ceph:v19.2.0"
-        for name, image in images.items() if name.startswith("ceph-")
+        image == EXPECTED_IMAGE
+        for name, image in images.items()
+        if name.startswith("ceph-")
     )
+
+
+def test_monitor_configuration_directory(host):
+    node = _node_name(host)
+    if node not in ("ceph-node-1", "ceph-node-2"):
+        pytest.skip("Monitor files are checked on both monitors")
+
+    with host.sudo():
+        directory = host.file("/etc/ceph")
+        config = host.file("/etc/ceph/ceph.conf")
+        admin_keyring = host.file("/etc/ceph/ceph.client.admin.keyring")
+        unit = host.file(
+            "/etc/systemd/system/ceph-mon@.service"
+        ).content_string
+    assert directory.exists
+    assert directory.is_directory
+    assert directory.mode == 0o755
+    assert config.is_file
+    assert admin_keyring.is_file
+    for mount in (
+        "/etc/ceph:/etc/ceph:z",
+        "/var/lib/ceph/mon:/var/lib/ceph/mon:z,rshared",
+    ):
+        assert mount in unit
 
 
 def test_rgw_https(host):
@@ -80,10 +145,12 @@ def test_s3_bucket_placement(host):
     if _node_name(host) != "ceph-node-1":
         pytest.skip("Bucket placement is checked on the gateway")
     with host.sudo():
-        bucket = json.loads(host.check_output(
-            "podman exec ceph-rgw-default-ceph-node-1-rgw0 "
-            "radosgw-admin bucket stats --bucket ceph-placement-test"
-        ))
+        bucket = json.loads(
+            host.check_output(
+                "podman exec ceph-rgw-default-ceph-node-1-rgw0 "
+                "radosgw-admin bucket stats --bucket ceph-placement-test"
+            )
+        )
     assert bucket["placement_rule"] == "default-placement"
 
 
@@ -100,95 +167,13 @@ def test_rgw_ldap_configuration(host):
 def test_s3_round_trip(host):
     if _node_name(host) != "ceph-node-2":
         pytest.skip("S3 is checked from the remote storage node")
-
-    script = """
-import json
-import uuid
-import boto3
-from botocore.config import Config
-from botocore.exceptions import ClientError
-
-with open('/etc/ceph-s3-test-credentials.json', encoding='utf-8') as stream:
-    credentials = json.load(stream)
-
-
-def s3(uid):
-    return boto3.client(
-        's3', endpoint_url='https://ceph-node-1.__DOMAIN__:8443',
-        aws_access_key_id=credentials[uid]['access_key'],
-        aws_secret_access_key=credentials[uid]['secret_key'],
-        verify='/etc/ipa/ca.crt', region_name='us-east-1',
-        config=Config(
-            signature_version='s3v4', s3={'addressing_style': 'path'}
-        ),
-    )
-client = s3('ceph-test')
-reader = s3('ceph-reader')
-bucket = 'ceph-test'
-client.head_object(Bucket=bucket, Key='example/')
-suffix = uuid.uuid4().hex
-keys = ['test-' + suffix, 'example/test-' + suffix, 'scoped/test-' + suffix]
-payload = b'ceph molecule S3 round trip\\x00\\xff'
-try:
-    for key in keys[:2]:
-        client.put_object(Bucket=bucket, Key=key, Body=payload)
-        data = client.get_object(Bucket=bucket, Key=key)['Body'].read()
-        assert data == payload
-    reader.put_object(Bucket=bucket, Key=keys[2], Body=payload)
-    data = reader.get_object(Bucket=bucket, Key=keys[2])['Body'].read()
-    assert data == payload
-    try:
-        reader.get_object(Bucket=bucket, Key=keys[0])
-    except ClientError as error:
-        assert error.response['ResponseMetadata']['HTTPStatusCode'] == 403
-    else:
-        raise AssertionError('Scoped user could read outside its prefix')
-finally:
-    for key in keys:
-        client.delete_object(Bucket=bucket, Key=key)
-""".replace("__DOMAIN__", DOMAIN)
-    with host.sudo():
-        host.check_output("/usr/bin/python3 -c %s", script)
+    _run_remote_script(host, "s3_round_trip.py", DOMAIN)
 
 
 def test_s3_ldap_authentication(host):
     if _node_name(host) != "ceph-node-2":
         pytest.skip("LDAP authentication is checked from the remote node")
-
-    script = """
-import base64
-import json
-import boto3
-from botocore.config import Config
-from botocore.exceptions import ClientError
-
-with open('/etc/ceph-s3-ldap-test-credentials.json', encoding='utf-8') as f:
-    credentials = json.load(f)
-
-
-def s3(password):
-    token = base64.b64encode(json.dumps({'RGW_TOKEN': {
-        'version': 1, 'type': 'ldap',
-        'id': credentials['username'], 'key': password,
-    }}).encode()).decode()
-    return boto3.client(
-        's3', endpoint_url='https://ceph-node-1.__DOMAIN__:8443',
-        aws_access_key_id=token, aws_secret_access_key='',
-        verify='/etc/ipa/ca.crt', region_name='us-east-1',
-        config=Config(
-            signature_version='s3v4', s3={'addressing_style': 'path'}
-        ),
-    )
-s3(credentials['password']).list_buckets()
-try:
-    s3('invalid-password').list_buckets()
-except ClientError as error:
-    assert error.response['ResponseMetadata']['HTTPStatusCode'] == 403
-else:
-    raise AssertionError('Invalid LDAP credentials were accepted')
-""".replace("__DOMAIN__", DOMAIN)
-    with host.sudo():
-        host.check_output("/usr/bin/python3 -c %s", script)
+    _run_remote_script(host, "s3_ldap_auth.py", DOMAIN)
 
 
 def test_nfs_gateway_identity(host):
@@ -203,13 +188,88 @@ def test_nfs_gateway_identity(host):
     assert f"Domain = {DOMAIN}" in idmap
 
 
+def test_ganesha_io_flusher_compatibility(host):
+    if _node_name(host) != "ceph-node-1":
+        pytest.skip("Ganesha compatibility is checked on the gateway")
+
+    with host.sudo():
+        config = host.file("/etc/ganesha/ganesha.conf").content_string
+        service = host.service("ceph-nfs@ceph-node-1")
+        listeners = host.check_output("ss -ltn")
+    assert "Protocols = 4;" in config
+    assert "Allow_Set_Io_Flusher_Fail = true;" in config
+    assert service.is_running
+    assert re.search(r":2049\s", listeners), listeners
+
+
+def test_ganesha_version(host):
+    if _node_name(host) != "ceph-node-1":
+        pytest.skip("Ganesha version is checked on the gateway")
+
+    with host.sudo():
+        result = host.run(
+            "podman exec ceph-nfs-ceph-node-1 /usr/bin/ganesha.nfsd -v"
+        )
+    assert result.exit_status == 0, result.stderr
+    match = re.search(
+        r"NFS-Ganesha Release\s*=\s*V([0-9]+(?:\.[0-9]+){1,2})",
+        result.stdout + result.stderr,
+    )
+    assert match, result.stdout + result.stderr
+    version = tuple(int(part) for part in match.group(1).split("."))
+    assert version >= (9, 16), version
+
+
+def test_nfs_export_policy(host):
+    if _node_name(host) != "ceph-node-1":
+        pytest.skip("NFS export policy is checked on the gateway")
+
+    with host.sudo():
+        export = host.file(
+            "/etc/ganesha/export.d/cephfs-test.conf"
+        ).content_string
+        gateway_addresses = host.check_output("hostname -I").split()
+        client_output = host.check_output(
+            f"getent ahostsv4 ceph-node-2.{DOMAIN}"
+        )
+    client_addresses = {
+        line.split()[0] for line in client_output.splitlines() if line.strip()
+    }
+    assert client_addresses
+    assert "SecType = krb5p;" in export
+    assert "Squash = Root_Squash;" in export
+    assert "Access_Type = None;" in export
+    clients = re.search(r"(?m)^\s*Clients = ([^;]+);", export)
+    assert clients, export
+    networks = [
+        ipaddress.ip_network(value.strip(), strict=False)
+        for value in clients.group(1).split(",")
+    ]
+
+    def in_allowed_network(address):
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError:
+            return False
+        return parsed.version == 4 and any(
+            parsed in network for network in networks
+        )
+
+    assert any(in_allowed_network(address) for address in client_addresses)
+    assert gateway_addresses
+    assert not any(
+        in_allowed_network(address) for address in gateway_addresses
+    )
+
+
 def test_nfs_gateway_confined(host):
     if _node_name(host) != "ceph-node-1":
         pytest.skip("NFS gateway confinement is checked on the gateway")
 
     with host.sudo():
-        unit = (host.file("/etc/systemd/system/ceph-nfs@.service")
-                .content_string)
+        unit = host.file(
+            "/etc/systemd/system/ceph-nfs@.service"
+        ).content_string
         modules = host.check_output("semodule -l")
         staged_keytab = host.file("/var/lib/ceph/nfs-container/krb5.keytab")
         staged_exists = staged_keytab.exists
@@ -224,56 +284,23 @@ def test_nfs_gateway_confined(host):
     assert "container_file_t" in staged_label
 
 
+def test_nfs_cidr_denies_unlisted_client(host):
+    if _node_name(host) != "ceph-node-1":
+        pytest.skip("CIDR denial is checked from the gateway")
+
+    gateway_addresses = [
+        address
+        for address in host.check_output("hostname -I").split()
+        if ipaddress.ip_address(address).version == 4
+        and not ipaddress.ip_address(address).is_loopback
+    ]
+    assert gateway_addresses
+    _run_remote_script(
+        host, "nfs_cidr_denial.py", DOMAIN, gateway_addresses[0]
+    )
+
+
 def test_nfs_round_trip(host):
     if _node_name(host) != "ceph-node-2":
         pytest.skip("NFS is checked from the remote storage node")
-
-    script = """
-import json
-import os
-import subprocess
-import uuid
-
-import boto3
-from botocore.config import Config
-
-
-with open('/etc/ceph-s3-test-credentials.json', encoding='utf-8') as stream:
-    credentials = json.load(stream)['ceph-test']
-s3 = boto3.client(
-    's3', endpoint_url='https://ceph-node-1.__DOMAIN__:8443',
-    aws_access_key_id=credentials['access_key'],
-    aws_secret_access_key=credentials['secret_key'],
-    verify='/etc/ipa/ca.crt', region_name='us-east-1',
-    config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}),
-)
-payload = b'ceph molecule NFS round trip\\x00\\xff'
-name = 'nfs-test-' + uuid.uuid4().hex
-for directory, pseudo, check_s3 in (
-    ('/mnt/cephfs-test/check', '/cephfs-test', False),
-    ('/mnt/rgw-test/check', '/rgw-test', True),
-):
-    os.stat(directory)
-    mount = subprocess.check_output(
-        ['findmnt', '-n', '-o', 'SOURCE,OPTIONS', '--target', directory],
-        text=True,
-    )
-    assert 'ceph-node-1.__DOMAIN__:' + pseudo in mount, mount
-    assert 'sec=krb5p' in mount, mount
-    path = os.path.join(directory, name)
-    try:
-        with open(path, 'wb') as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        with open(path, 'rb') as stream:
-            assert stream.read() == payload
-        if check_s3:
-            data = s3.get_object(Bucket='ceph-test', Key=name)['Body'].read()
-            assert data == payload
-    finally:
-        if os.path.exists(path):
-            os.unlink(path)
-""".replace("__DOMAIN__", DOMAIN)
-    with host.sudo():
-        host.check_output("/usr/bin/python3 -c %s", script)
+    _run_remote_script(host, "nfs_round_trip.py", DOMAIN)

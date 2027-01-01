@@ -1,0 +1,97 @@
+---
+# Fedora-focused validation derived from ceph/ceph-ansible
+# roles/ceph-validate/tasks/main.yml (77af0127270f5094a65f4dc2fc4ef43c4e9367ee).
+# Uses the local check_system.yml (Fedora + Ansible Core 2.22) and retains only
+# the upstream checks relevant to containerized Ceph on Fedora.
+- name: Include check_system.yml
+  ansible.builtin.include_tasks: check_system.yml
+
+- name: Validate osd_objectstore
+  ansible.builtin.fail:
+    msg: "osd_objectstore must be 'bluestore'"
+  when: osd_objectstore not in ['bluestore']
+
+- name: Validate radosgw network configuration
+  ansible.builtin.fail:
+    msg: "Either radosgw_address, radosgw_address_block or radosgw_interface must be provided"
+  when:
+    - rgw_group_name in group_names
+    - radosgw_address == 'x.x.x.x'
+    - radosgw_address_block == 'subnet'
+    - radosgw_interface == 'interface'
+
+- name: Validate osd nodes
+  when: osd_group_name in group_names
+  block:
+    - name: Validate lvm osd scenario
+      ansible.builtin.fail:
+        msg: 'devices or lvm_volumes must be defined for lvm osd scenario'
+      when:
+        - not osd_auto_discovery | default(false) | bool
+        - devices is undefined
+        - lvm_volumes is undefined
+
+    - name: Validate bluestore lvm osd scenario
+      ansible.builtin.fail:
+        msg: 'data key must be defined in lvm_volumes'
+      when:
+        - osd_objectstore == 'bluestore'
+        - not osd_auto_discovery | default(false) | bool
+        - lvm_volumes is defined
+        - lvm_volumes | length > 0
+        - item.data is undefined
+      loop: '{{ lvm_volumes }}'
+
+- name: Validate ntp daemon type
+  ansible.builtin.fail:
+    msg: "ntp_daemon_type must be one of chronyd, ntpd, or timesyncd"
+  when:
+    - ntp_service_enabled | bool
+    - ntp_daemon_type not in ['chronyd', 'ntpd', 'timesyncd']
+
+- name: Include check_devices.yml
+  ansible.builtin.include_role:
+    name: ceph-validate
+    tasks_from: check_devices.yml
+  when:
+    - osd_group_name in group_names
+    - not osd_auto_discovery | default(false) | bool
+
+- name: Include check_eth_rgw.yml
+  ansible.builtin.include_role:
+    name: ceph-validate
+    tasks_from: check_eth_rgw.yml
+  when:
+    - rgw_group_name in group_names
+    - radosgw_interface != "dummy"
+    - radosgw_address == "x.x.x.x"
+    - radosgw_address_block == "subnet"
+
+- name: Include check_rgw_pools.yml
+  ansible.builtin.include_role:
+    name: ceph-validate
+    tasks_from: check_rgw_pools.yml
+  when:
+    - inventory_hostname in groups.get(rgw_group_name, [])
+    - rgw_create_pools is defined
+
+- name: Include check_nfs.yml
+  ansible.builtin.include_role:
+    name: ceph-validate
+    tasks_from: check_nfs.yml
+  when: inventory_hostname in groups.get(nfs_group_name, [])
+
+- name: Validate container registry credentials
+  ansible.builtin.fail:
+    msg: 'ceph_docker_registry_username and/or ceph_docker_registry_password variables need to be set'
+  when:
+    - ceph_docker_registry_auth | bool
+    - (ceph_docker_registry_username is not defined or ceph_docker_registry_password is not defined) or
+      (ceph_docker_registry_username | string | length == 0 or ceph_docker_registry_password | string | length == 0)
+
+- name: Validate container service and container package
+  ansible.builtin.fail:
+    msg: 'both container_package_name and container_service_name should be defined'
+  when:
+    - (container_package_name is undefined and container_service_name is defined) or
+      (container_package_name is defined and container_service_name is undefined)

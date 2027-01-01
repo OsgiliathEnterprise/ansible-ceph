@@ -2,6 +2,9 @@
 - name: Monitors | prepare daemon configuration
   ansible.builtin.import_tasks: daemon-prerequisites.yml
 
+- name: Monitors | apply pool sizing defaults
+  ansible.builtin.import_tasks: cluster-pool-defaults.yml
+
 - name: Monitors | require a successful container status check
   ansible.builtin.assert:
     that:
@@ -16,6 +19,20 @@
   ansible.builtin.import_tasks: monitor-storage.yml
   vars:
     ceph_monitor_storage_path: "/var/lib/ceph/mon/{{ cluster }}-{{ monitor_name }}"
+
+# Upstream ceph-config only creates /etc/ceph for non-containerized runs, while
+# ceph-mon/deploy_monitors.yml copies the admin keyring to every monitor in
+# groups[mon_group_name]. Ensure /etc/ceph exists on all monitors beforehand.
+- name: Monitors | ensure Ceph configuration directory exists on every monitor
+  ansible.builtin.file:
+    path: "{{ hostvars[item].ceph_conf_key_directory | default('/etc/ceph') }}"
+    state: directory
+    owner: "{{ ceph_uid if containerized_deployment | bool else 'ceph' }}"
+    group: "{{ ceph_uid if containerized_deployment | bool else 'ceph' }}"
+    mode: "{{ ceph_directories_mode }}"
+  delegate_to: "{{ item }}"
+  loop: "{{ groups[mon_group_name] }}"
+  run_once: true
 
 - name: Monitors | initialize new monitors
   ansible.builtin.include_role:

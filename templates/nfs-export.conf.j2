@@ -1,3 +1,4 @@
+{% set export_security = item.security | default('krb5p') %}
 EXPORT {
     Export_Id = {{ ceph_nfs_export_ids[ceph_nfs_export_index] }};
 {% if item.backend | default('cephfs') == 'rgw' %}
@@ -6,11 +7,15 @@ EXPORT {
     Path = {{ ceph_nfs_cephfs_paths[item.export_name] | to_json }};
 {% endif %}
     Pseudo = {{ item.pseudo_path | default('/' ~ item.export_name) | to_json }};
-    Access_Type = RW;
+    Access_Type = {{ 'None' if item.allowed_clients is defined else 'RW' }};
     Protocols = 4;
     Transports = TCP;
-    SecType = {{ 'sys' if item.insecure | default(false) | bool else 'krb5,krb5i,krb5p' }};
-    Squash = Root_Squash;
+    SecType = {{ 'sys' if export_security == 'none' else export_security }};
+    Squash = {{ item.squash | default('Root_Squash') }};
+{% if item.anonymous_uid is defined and item.allowed_clients is not defined %}
+    Anonymous_Uid = {{ item.anonymous_uid }};
+    Anonymous_Gid = {{ item.anonymous_gid }};
+{% endif %}
     FSAL {
 {% if item.backend | default('cephfs') == 'rgw' %}
 {% set rgw = hostvars[groups['rgws'][0]] %}
@@ -24,4 +29,14 @@ EXPORT {
         User_Id = "admin";
 {% endif %}
     }
+{% if item.allowed_clients is defined %}
+    CLIENT {
+        Clients = {{ item.allowed_clients | join(', ') }};
+        Access_Type = RW;
+{% if item.anonymous_uid is defined %}
+        Anonymous_Uid = {{ item.anonymous_uid }};
+        Anonymous_Gid = {{ item.anonymous_gid }};
+{% endif %}
+    }
+{% endif %}
 }

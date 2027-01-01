@@ -4,20 +4,15 @@ Deploys a Ceph cluster exposing S3 (RGW) and NFS (Ganesha) mountpoints
 
 ## Usage
 
-This role is under development. The default entry point currently prepares
-dependencies and OSD declarations; it does not deploy the Ceph daemons.
-The experimental group-scoped daemon phases are shown in
-`molecule/common/converge.yml`.
-For the pinned upstream repository, Ansible Galaxy installs `ceph-mds` at
-the `ceph-ansible` role root and the remaining roles under its nested
-`ceph-ansible/roles` directory.
-
-To run the preparation entry point:
+The role deploys Ceph components across inventory groups via the reusable
+`playbooks/deploy.yml` playbook (`ceph`, `mons`, `mgrs`, `osds`, `mdss`,
+`rgws`, `nfss`). The default role entry point prepares dependencies and
+validates OSD declarations; import `playbooks/deploy.yml` to deploy the full
+cluster:
 
 ```yaml
-- hosts: all
-  roles:
-    - tcharl.ceph
+- name: Deploy Ceph cluster
+  ansible.builtin.import_playbook: roles/tcharl.ceph/playbooks/deploy.yml
 ```
 
 Or install from Galaxy:
@@ -56,11 +51,14 @@ or play variables so they are available when the first serial batch runs.
 
 ### Cluster defaults
 
-The container image defaults to `quay.io/ceph/ceph:v19.2.0`. Override
+The container image defaults to `quay.io/ceph/ceph:v21.2.2`. Override
 `ceph_image_registry`, `ceph_image_name`, and `ceph_image_tag` together when
-using another verified image; do not use `latest`. Deployment uses Podman and
-disables the dashboard. CephX keys use the `aes` format because the pinned
-Ceph 19.2.0 image cannot decode ceph-ansible's `aes256k` format.
+using another verified image; do not use `latest`. System validation in
+`tasks/check_system.yml` enforces Ceph Umbrella `ceph-ansible` compatibility,
+Fedora on `x86_64` or `aarch64`, and `x86-64-v3` CPU features on `x86_64`
+hosts. Deployment uses
+Podman and disables the dashboard. CephX keys use the `aes` format for
+compatibility with the pinned `ceph-ansible` role.
 `ceph_public_network` defaults to the host's default
 IPv4 subnet in CIDR prefix notation; set it explicitly when Ceph uses another
 network. `ceph_fsid`
@@ -72,8 +70,10 @@ The RGW address defaults to the host's default IPv4 address; set
 `ceph_rgw_address` for another address, or configure the upstream
 `radosgw_address`, `radosgw_address_block`, or `radosgw_interface` options.
 
-The small-cluster defaults are `osd_pool_default_size: 2`,
+The small-cluster defaults are `osd_pool_default_size: 1`,
 `osd_pool_default_min_size: 1`, and `osd_pool_default_pg_num: 8`.
+`ceph_manage_firewall` defaults to `true`, opening active daemon ports via
+`tcharl.ansible_routing` in each `ceph_*_firewall_zone` (default `trusted`).
 `ceph_osd_memory_target` defaults to 1 GiB and `ceph_rgw_memory_limit` to
 `1024m`; `ceph_osd_memory_limit` defaults to `1536m`. Supply additional or overriding Ceph configuration sections through
 `ceph_extra_conf_overrides`. Two monitors require both nodes for quorum; use
@@ -167,6 +167,9 @@ ceph_exports:
     # Optional existing CephFS data pool and octal subvolume permissions.
     # storage_class: cephfs_data
     # mode: "0755"
+    # Optional IPv4 client restriction (for example, the legacy /24 policy).
+    # allowed_clients:
+    #   - 192.168.1.0/24
   - type: nfs
     export_name: shared-objects
     backend: rgw
@@ -177,9 +180,15 @@ ceph_exports:
 CephFS exports use subvolumes; an existing subvolume with a different
 requested pool or mode fails validation. Choose permissions appropriate for
 the intended users. The gateway provisions a FreeIPA `nfs/<gateway-fqdn>`
-principal and stores its key in the system keytab. Exports use Kerberos
-(`krb5`, `krb5i`, `krb5p`) by default; `insecure: true` opts an export into
-AUTH_SYS instead. Both use root squashing. The gateway's Ceph admin key and
+principal and stores its key in the system keytab. Exports use
+`security: krb5p` by default. Set `security: krb5i` for integrity-only Kerberos,
+or `security: none` for AUTH_SYS (rendered as Ganesha `sys`). The legacy
+`insecure` boolean is rejected. `squash` defaults to `Root_Squash` (with
+`No_Root_Squash` and `All_Squash` also accepted). When
+`allowed_clients` is set, the
+export denies unmatched clients (`Access_Type = None`) and grants `RW` only to
+the listed IPv4 addresses or CIDRs through a Ganesha `CLIENT` block. Omit it to
+retain the existing unrestricted export behavior. The gateway's Ceph admin key and
 RGW bucket-owner credentials are sensitive, as are the generated Ganesha
 export files.
 
@@ -207,6 +216,16 @@ Tests run through molecule + tox. Pick the scenario matching the host OS:
 | macOS | `parallels` | parallels |
 | Linux | `kvm` | libvirt |
 | Windows / portable | `default` | virtualbox |
+
+Umbrella Molecule preflight uses the verified multi-architecture
+`quay.io/ceph/ceph:v21.2.2` image. ARM/aarch64 guests require its `arm64`
+manifest; x86-64 guests require its `amd64` manifest and x86-64-v3 CPU
+features. A missing image, an unsupported guest, or a reference/platform
+mismatch fails before any Ceph daemon or storage task; there is no
+cross-architecture fallback. Run the full lifecycle only on a compatible
+target/image combination. The existing three-VM topology (`idm`,
+`ceph-node-1`, and `ceph-node-2`) is unchanged, and these checks do not
+authorize live-cluster changes.
 
 ```bash
 # Full cycle (monorepo)

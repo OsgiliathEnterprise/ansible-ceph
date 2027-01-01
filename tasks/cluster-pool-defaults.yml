@@ -1,0 +1,11 @@
+---
+- name: Monitors | apply pool sizing defaults to cluster configuration
+  ansible.builtin.set_fact:
+    ceph_cluster_conf: >-
+      {{ ceph_cluster_conf | default({}) | combine({
+        'global': {
+          'osd_pool_default_size': osd_pool_default_size,
+          'osd_pool_default_min_size': osd_pool_default_min_size,
+          'osd_pool_default_pg_num': osd_pool_default_pg_num
+        }
+      }, recursive=true) }}

@@ -26,9 +26,7 @@
     state: present
   register: ceph_osd_parted_install
   until: ceph_osd_parted_install is succeeded
-  when:
-    - not containerized_deployment | bool
-    - ansible_facts['os_family'] != 'ClearLinux'
+  when: not containerized_deployment | bool
 
 - name: OSDs | install numactl when requested
   ansible.builtin.package:
@@ -155,8 +153,8 @@
   changed_when: false
   delegate_to: "{{ groups[mon_group_name][0] }}"
   until:
-    - (wait_for_all_osds_up.stdout | from_json)["num_osds"] | int > 0
-    - (wait_for_all_osds_up.stdout | from_json)["num_osds"] == (wait_for_all_osds_up.stdout | from_json)["num_up_osds"]
+    - (wait_for_all_osds_up.stdout | default('{}', true) | from_json)["num_osds"] | int > 0
+    - (wait_for_all_osds_up.stdout | default('{}', true) | from_json)["num_osds"] == (wait_for_all_osds_up.stdout | default('{}', true) | from_json)["num_up_osds"]
   when:
     - not ansible_check_mode
     - inventory_hostname == ansible_play_hosts_all | last

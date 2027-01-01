@@ -8,6 +8,11 @@
 - name: NFS gateways | enroll Kerberos service
   ansible.builtin.import_tasks: idm-nfs-kerberos.yml
 
+- name: NFS gateways | start the Kerberos GSS service after keytab enrollment
+  ansible.builtin.systemd:
+    name: rpc-gssd.service
+    state: started
+
 - name: NFS gateways | prepare container prerequisites
   ansible.builtin.import_tasks: nfs-container-prerequisites.yml
 
@@ -51,7 +56,7 @@
   ansible.builtin.systemd:
     name: dbus
     state: reloaded
-  when: ceph_nfs_dbus_policy_install.changed
+  when: ceph_nfs_dbus_policy_install.changed | default(false) | bool
 
 - name: NFS gateways | prepare upstream Ganesha configuration
   ansible.builtin.import_role:
@@ -63,7 +68,12 @@
     ceph_nfs_enable_service: false
     nfs_file_gw: false
     nfs_obj_gw: false
-    ganesha_core_param_overrides: "Protocols = 4;"
+    ganesha_core_param_overrides: >-
+      {{ 'Protocols = 4;' ~ (
+           ' Allow_Set_Io_Flusher_Fail = true;'
+           if ceph_nfs_allow_set_io_flusher_fail | default(false) | bool
+           and containerized_deployment | default(false) | bool else ''
+         ) }}
     idmap_conf_overrides:
       General:
         Domain: "{{ company_domain }}"
@@ -75,11 +85,13 @@
       NFSv4 {
         IdmapConf = "/etc/ganesha/idmap.conf";
       }
+      {% if ceph_nfs_has_rgw_exports | default(false) | bool %}
       RGW {
         ceph_conf = "/etc/ceph/{{ cluster }}.conf";
         cluster = "{{ cluster }}";
         name = "client.rgw.{{ ansible_facts['hostname'] }}";
       }
+      {% endif %}
 
 - name: NFS gateways | provision and configure exports
   ansible.builtin.import_tasks: exports-nfs.yml

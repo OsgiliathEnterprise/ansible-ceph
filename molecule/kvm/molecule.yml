@@ -6,6 +6,7 @@ dependency:
     role-file: ${REQUIREMENTS_PATH:-requirements-standalone.yml}
     requirements-file: requirements-collections.yml
     no-deps: true
+    force: true
 driver:
   name: vagrant
   # Molecule does not merge lists: override with the full option set.
@@ -47,7 +48,7 @@ platforms:
       - type: dhcp
         auto_config: true
         network_name: private_network
-    groups: ["ceph", "mons", "mgrs", "osds", "mdss", "rgws", "nfss"]
+    groups: ["ceph", "mons", "osds", "mdss", "rgws", "nfss"]
   - name: ceph-node-2.${MOLECULE_DOMAIN:-ceph.test}
     box: ${TESTBOX:-fedora-cloud-44-libvirt}
     box_url: ${TESTBOX_URL:-https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Vagrant-libvirt-44-1.7.x86_64.vagrant.libvirt.box}
@@ -61,19 +62,24 @@ platforms:
       - type: dhcp
         auto_config: true
         network_name: private_network
-    groups: ["ceph", "mons", "osds", "ceph_nfs_consumers"]
+    groups: ["ceph", "mons", "mgrs", "osds", "ceph_nfs_consumers"]
 provisioner:
   name: ansible
+  inventory:
+    links:
+      group_vars: ../common/group_vars/
   env:
-    ANSIBLE_ROLES_PATH: "${MOLECULE_PROJECT_DIRECTORY}/../community:${MOLECULE_PROJECT_DIRECTORY}/../oss:${MOLECULE_PROJECT_DIRECTORY}/..:${HOME}/.ansible/roles:${MOLECULE_PROJECT_DIRECTORY}/../community/ceph-ansible/ceph-ansible/roles:${HOME}/.ansible/roles/ceph-ansible/ceph-ansible/roles"
-    ANSIBLE_LIBRARY: "${MOLECULE_PROJECT_DIRECTORY}/../community/ceph-ansible/ceph-ansible/library:${HOME}/.ansible/roles/ceph-ansible/ceph-ansible/library"
-    ANSIBLE_MODULE_UTILS: "${MOLECULE_PROJECT_DIRECTORY}/../community/ceph-ansible/ceph-ansible/module_utils:${HOME}/.ansible/roles/ceph-ansible/ceph-ansible/module_utils"
-    ANSIBLE_FILTER_PLUGINS: "${MOLECULE_PROJECT_DIRECTORY}/../community/ceph-ansible/ceph-ansible/plugins/filter:${HOME}/.ansible/roles/ceph-ansible/ceph-ansible/plugins/filter"
-    ANSIBLE_ACTION_PLUGINS: "${MOLECULE_PROJECT_DIRECTORY}/../community/ceph-ansible/ceph-ansible/plugins/actions:${HOME}/.ansible/roles/ceph-ansible/ceph-ansible/plugins/actions"
-    ANSIBLE_COLLECTIONS_PATH: "${MOLECULE_PROJECT_DIRECTORY}/../community-collections:${HOME}/.ansible/collections:/usr/share/ansible/collections"
-    ANSIBLE_VERBOSITY: 2
+    ANSIBLE_ROLES_PATH: "${CEPH_GALAXY_ROLES_DIR:-~/.ansible/roles}:${CEPH_GALAXY_ROLES_DIR:-~/.ansible/roles}/ceph-ansible/ceph-ansible/roles:${CEPH_MONOREPO_EXTRA_ROLES_PATH:-~/.ansible/roles}:${MOLECULE_PROJECT_DIRECTORY}/.."
+    ANSIBLE_LIBRARY: "${CEPH_GALAXY_ROLES_DIR:-~/.ansible/roles}/ceph-ansible/ceph-ansible/library"
+    ANSIBLE_MODULE_UTILS: "${CEPH_GALAXY_ROLES_DIR:-~/.ansible/roles}/ceph-ansible/ceph-ansible/module_utils"
+    ANSIBLE_FILTER_PLUGINS: "${CEPH_GALAXY_ROLES_DIR:-~/.ansible/roles}/ceph-ansible/ceph-ansible/plugins/filter"
+    ANSIBLE_ACTION_PLUGINS: "${CEPH_GALAXY_ROLES_DIR:-~/.ansible/roles}/ceph-ansible/ceph-ansible/plugins/actions"
+    ANSIBLE_COLLECTIONS_PATH: "${CEPH_COLLECTIONS_DIR:-~/.ansible/collections}:~/.ansible/collections:/usr/share/ansible/collections"
+    ANSIBLE_VERBOSITY: "${ANSIBLE_VERBOSITY:-0}"
+    CEPH_TEST_OSD_DISK: "/dev/vdb"
   config_options:
     defaults:
+      ansible_managed: "Ansible managed"
       remote_tmp: /tmp
       forks: 20
     ssh_connection:

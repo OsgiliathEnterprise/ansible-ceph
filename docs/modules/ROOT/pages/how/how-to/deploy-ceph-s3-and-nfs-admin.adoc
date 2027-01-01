@@ -54,12 +54,16 @@ ceph_exports:
     export_name: shared-files
     backend: cephfs
     pseudo_path: /shared-files
+    allowed_clients:
+      - 192.168.1.0/24
   - type: nfs
     export_name: shared-objects
     backend: rgw
     s3_bucket: platform-data
     pseudo_path: /shared-objects
 ----
+
+For the platform's single-host/single-OSD datastore, set `osd_pool_default_size: 1` and `osd_pool_default_min_size: 1`; use appropriate replication for an HA deployment. On an NFS export, optional `allowed_clients` renders a Ganesha `CLIENT` block granting `RW` only to the listed addresses/CIDRs; omit it for an unrestricted export. The platform export defaults to `security: krb5p`; `security: krb5i` or `security: none` selects the other supported modes.
 
 IMPORTANT: If you enable `ceph_rgw_ldap_enabled: true` (`ldaps://` `ceph_rgw_ldap_uri`, `ceph_rgw_ldap_bind_dn`, `ceph_rgw_ldap_search_dn`), declare those variables cluster-wide across all Ceph daemon plays so later phases rendering `ceph.conf` preserve the RGW LDAP settings.
 
@@ -132,6 +136,8 @@ To automount the resulting Kerberos NFSv4 exports on client hosts with `tcharl.n
 sudo podman ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}"
 sudo podman exec ceph-mon-$(hostname -s) ceph -s
 sudo podman exec ceph-mon-$(hostname -s) ceph osd crush rule ls
+sudo podman exec ceph-mon-$(hostname -s) ceph fs subvolume ls cephfs
+sudo ss -ltnp | grep 2049
 ----
 +
 . Verify FreeIPA-trusted HTTPS reachability on the S3 RADOS Gateway (`:8443`):

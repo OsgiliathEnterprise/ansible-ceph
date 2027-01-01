@@ -1,0 +1,111 @@
+---
+- name: Validate Fedora and Umbrella system preflight checks
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_version:
+      major: 2
+      minor: 22
+    ceph_release_num:
+      umbrella: 21
+    ceph_image_registry: quay.io
+    ceph_image_name: ceph/ceph
+    ceph_image_tag: v21.2.2
+    ansible_facts:
+      system: Linux
+      architecture: aarch64
+      distribution: Fedora
+      service_mgr: systemd
+  tasks:
+    - name: Accept valid Fedora aarch64 Umbrella host
+      ansible.builtin.include_tasks: ../tasks/check_system.yml
+
+    - name: Create synthetic cpuinfo files for x86_64 checks
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: ceph-cpuinfo-
+      register: ceph_test_cpuinfo_dir
+
+    - name: Test x86-64-v3 and negative preflight cases
+      block:
+        - name: Write compliant x86-64-v3 cpuinfo
+          ansible.builtin.copy:
+            dest: "{{ ceph_test_cpuinfo_dir.path }}/v3.txt"
+            mode: "0600"
+            content: |
+              processor	: 0
+              flags		: fpu sse4_2 avx avx2 bmi1 bmi2 f16c fma lzcnt movbe
+
+        - name: Accept compliant Fedora x86_64 host
+          ansible.builtin.include_tasks: ../tasks/check_system.yml
+          vars:
+            ceph_cpuinfo_path: "{{ ceph_test_cpuinfo_dir.path }}/v3.txt"
+            ansible_facts:
+              system: Linux
+              architecture: x86_64
+              distribution: Fedora
+              service_mgr: systemd
+
+        - name: Reject stale Squid-only ceph-ansible defaults
+          block:
+            - name: Run check_system with missing Umbrella release map
+              ansible.builtin.include_tasks: ../tasks/check_system.yml
+              vars:
+                ceph_release_num:
+                  squid: 19
+            - name: Fail if stale ceph-ansible defaults were accepted
+              ansible.builtin.fail:
+                msg: Stale ceph-ansible defaults must be rejected.
+          rescue:
+            - name: Confirm Umbrella release guard rejected stale defaults
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Require Umbrella-compatible ceph-ansible role defaults'
+
+        - name: Reject mutable latest container tag
+          block:
+            - name: Run check_system with latest image tag
+              ansible.builtin.include_tasks: ../tasks/check_system.yml
+              vars:
+                ceph_image_tag: latest
+            - name: Fail if latest image tag was accepted
+              ansible.builtin.fail:
+                msg: Mutable latest image tag must be rejected.
+          rescue:
+            - name: Confirm explicit image tag guard rejected latest
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Require an explicit Ceph container image tag'
+
+        - name: Write x86_64 cpuinfo missing avx2
+          ansible.builtin.copy:
+            dest: "{{ ceph_test_cpuinfo_dir.path }}/no-avx2.txt"
+            mode: "0600"
+            content: |
+              processor	: 0
+              flags		: fpu sse4_2 avx bmi1 bmi2 f16c fma lzcnt movbe
+
+        - name: Reject x86_64 host lacking x86-64-v3 CPU features
+          block:
+            - name: Run check_system without avx2
+              ansible.builtin.include_tasks: ../tasks/check_system.yml
+              vars:
+                ceph_cpuinfo_path: "{{ ceph_test_cpuinfo_dir.path }}/no-avx2.txt"
+                ansible_facts:
+                  system: Linux
+                  architecture: x86_64
+                  distribution: Fedora
+                  service_mgr: systemd
+            - name: Fail if non-v3 x86_64 CPU was accepted
+              ansible.builtin.fail:
+                msg: Non-v3 x86_64 CPU must be rejected.
+          rescue:
+            - name: Confirm x86-64-v3 CPU guard rejected missing avx2
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Require x86-64-v3 CPU features on x86_64 hosts'
+      always:
+        - name: Remove temporary cpuinfo fixtures
+          ansible.builtin.file:
+            path: "{{ ceph_test_cpuinfo_dir.path }}"
+            state: absent

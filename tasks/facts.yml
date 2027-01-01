@@ -1,0 +1,6 @@
+---
+- name: Facts | derive canonical host FQDN and gateway service principals
+  ansible.builtin.set_fact:
+    ceph_host_fqdn: "{{ hostname | default(inventory_hostname) }}"
+    ceph_nfs_principal: "nfs/{{ hostname | default(inventory_hostname) }}"
+    ceph_rgw_principal: "HTTP/{{ hostname | default(inventory_hostname) }}"
