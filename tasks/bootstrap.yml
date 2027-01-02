@@ -12,7 +12,7 @@
   ansible.builtin.set_fact:
     radosgw_address: "{{ ceph_rgw_address }}"
   when:
-    - inventory_hostname in groups.get(rgw_group_name | default('rgws'), [])
+    - inventory_hostname in groups.get(rgw_group_name, [])
     - radosgw_address | default('x.x.x.x') == 'x.x.x.x'
     - radosgw_address_block | default('subnet') == 'subnet'
     - radosgw_interface | default('interface') == 'interface'

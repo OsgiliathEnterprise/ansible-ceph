@@ -3,15 +3,15 @@
 :keywords: tcharl.ceph tasks architecture, ceph crush_rules, rgws.yml nfss.yml, ceph_s3_user_credentials
 
 [.lead]
-`tcharl.ceph` separates cluster-wide LVM/CRUSH preparation (`tasks/main.yml`) from explicit, group-scoped daemon phases (`tasks/*.yml`) so multi-host ordering, serial gateway credential handoffs, and FreeIPA enrollment remain deterministic.
+`tcharl.ceph` separates cluster-wide LVM/CRUSH preparation (`tasks/main.yml`) from opt-in, group-scoped core dispatch (`tasks/*.yml`). The reusable playbook uses one linear core play and retains separate serial gateway plays so multi-host ordering, credential handoffs, and FreeIPA enrollment remain deterministic.
 
 image::architecture.svg[tcharl.ceph staged daemon and gateway architecture]
 
 == Staged Daemon Pipeline
 
-. **Default role entry point (`tasks/main.yml`):** Installs prerequisites, runs `osd-lvm.yml` on `osds` (asserting raw unformatted LVs and mapping `ceph_osd: true` / `ceph_class` to `lvm_volumes`), aggregates device classes across all `osds` hosts in `osd-crush-rules.yml` to synthesize `ceph-<class>` `crush_rules` (`type: host`), and invokes `tcharl.ansible_volumes` (`requirements.yml`).
-. **Host bootstrap (`tasks/bootstrap.yml` on `ceph`):** Publishes `public_network` (`ceph_public_network`), installs Podman ahead of container detection, runs `validate-fsid.yml` (aborting early if an explicit `ceph_fsid` disagrees with an already-deployed cluster UUID), and prepares the pinned `quay.io/ceph/ceph:v21.2.2` container image.
-. **Core RADOS & CephFS daemons (`mons.yml`, `mgrs.yml`, `osds.yml`, `mdss.yml`):** Deploys containerized Monitors (`mons`), Managers (`mgrs`), BlueStore LVM OSDs (`osds`), and CephFS Metadata Servers (`mdss`).
+. **Default role entry point (`tasks/main.yml`):** Installs prerequisites, runs `osd-lvm.yml` on `osds` (asserting raw unformatted LVs and mapping `ceph_osd: true` / `ceph_class` to `lvm_volumes`), aggregates device classes across all `osds` hosts in `osd-crush-rules.yml` to synthesize `ceph-<class>` `crush_rules` (`type: host`), and invokes `tcharl.ansible_volumes` (`requirements.yml`). Core deployment phases are skipped unless `ceph_core_orchestration` is explicitly enabled.
+. **Host bootstrap (`tasks/bootstrap.yml` in the opt-in core play):** Publishes `public_network` (`ceph_public_network`), installs Podman ahead of container detection, runs `validate-fsid.yml` (aborting early if an explicit `ceph_fsid` disagrees with an already-deployed cluster UUID), and prepares the pinned `quay.io/ceph/ceph:v21.2.2` container image.
+. **Core RADOS & CephFS daemons (`mons.yml`, `mgrs.yml`, `osds.yml`, `mdss.yml`):** The linear core play dispatches containerized Monitors (`mons`), Managers (`mgrs`), BlueStore LVM OSDs (`osds`), and CephFS Metadata Servers (`mdss`) in dependency order, with handler flushes at each phase boundary.
 . **Experimental S3 RADOS Gateway (`tasks/rgws.yml` on `rgws`, `serial: 1`):**
   * Enrolls `HTTP/<gateway-fqdn>` and issues a TLS certificate from dedicated FreeIPA lightweight CA `ceph-<company-domain-with-hyphens>` (`ceph_idm_ca_name`), listening on HTTPS `:8443` (`ceph_rgw_https_port`), with optional LDAPS token auth (`ceph_rgw_ldap_enabled`).
   * Reconciles `ceph_s3_users` (storing generated or explicit keys in the `ceph_s3_user_credentials` host fact) and `ceph_exports` (`type: s3`), including immutable `placement_target` checks and prefix-scoped bucket policy statements (`Sid` prefixed with `CephRolePrefix`).

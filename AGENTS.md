@@ -8,8 +8,22 @@ See [`../AGENTS.md`](../AGENTS.md) for shared monorepo rules and conventions.
 
 Prepares and deploys an IdM-governed Ceph cluster with S3 and NFS gateways via
 `playbooks/deploy.yml`. The default role entry point prepares dependencies and
-OSD declarations; `playbooks/deploy.yml` orchestrates the group-scoped daemon
-phases in `tasks/`.
+OSD declarations without deploying core daemons; `ceph_core_orchestration`
+defaults to `false`. The reusable playbook enables that opt-in only in its
+linear core play and leaves RGW and NFS in separate serial plays.
+
+Core task flow:
+
+```text
+Core play: ceph:mons:mgrs:osds:mdss (linear)
+  preparation --> bootstrap --> mons --> mgrs --> osds --> mdss
+  handler flush after preparation and every core phase
+RGW play: rgws (serial 1) --> NFS play: nfss (serial 1)
+```
+
+Daemon phases are dynamically included only on hosts in their inventory group;
+bootstrap runs in the opt-in core play. Direct consumers that include the role
+for preparation do not need to opt in.
 
 ## Dependencies
 

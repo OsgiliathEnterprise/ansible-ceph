@@ -6,7 +6,7 @@
 
 - name: Validate and translate OSD logical volumes
   ansible.builtin.import_tasks: osd-lvm.yml
-  when: osd_group_name | default('osds') in group_names
+  when: osd_group_name in group_names
 
 - name: Collect cluster OSD classes and CRUSH rules
   ansible.builtin.import_tasks: osd-crush-rules.yml
@@ -14,4 +14,72 @@
 - name: Requirements
   ansible.builtin.import_tasks: requirements.yml
 
-# Role-specific tasks go here (import/include task files, or inline tasks).
+# Dynamic includes select only member hosts, so run_once actions in these files
+# also select an intended daemon-group member in a union play. The apply block
+# preserves the original phase privilege boundary without global escalation.
+- name: Core | flush handlers after preparation
+  ansible.builtin.meta: flush_handlers
+  when: ceph_core_orchestration | bool
+
+- name: Core | bootstrap Ceph hosts
+  ansible.builtin.include_tasks:
+    file: bootstrap.yml
+    apply:
+      become: true
+  when: ceph_core_orchestration | bool
+
+- name: Core | flush handlers after bootstrap
+  ansible.builtin.meta: flush_handlers
+  when: ceph_core_orchestration | bool
+
+- name: Core | deploy monitors
+  ansible.builtin.include_tasks:
+    file: mons.yml
+    apply:
+      become: true
+  when:
+    - ceph_core_orchestration | bool
+    - mon_group_name in group_names
+
+- name: Core | flush handlers after monitors
+  ansible.builtin.meta: flush_handlers
+  when: ceph_core_orchestration | bool
+
+- name: Core | deploy managers
+  ansible.builtin.include_tasks:
+    file: mgrs.yml
+    apply:
+      become: true
+  when:
+    - ceph_core_orchestration | bool
+    - mgr_group_name in group_names
+
+- name: Core | flush handlers after managers
+  ansible.builtin.meta: flush_handlers
+  when: ceph_core_orchestration | bool
+
+- name: Core | deploy OSDs
+  ansible.builtin.include_tasks:
+    file: osds.yml
+    apply:
+      become: true
+  when:
+    - ceph_core_orchestration | bool
+    - osd_group_name in group_names
+
+- name: Core | flush handlers after OSDs
+  ansible.builtin.meta: flush_handlers
+  when: ceph_core_orchestration | bool
+
+- name: Core | deploy metadata servers
+  ansible.builtin.include_tasks:
+    file: mdss.yml
+    apply:
+      become: true
+  when:
+    - ceph_core_orchestration | bool
+    - mds_group_name in group_names
+
+- name: Core | flush handlers after metadata servers
+  ansible.builtin.meta: flush_handlers
+  when: ceph_core_orchestration | bool

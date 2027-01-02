@@ -67,63 +67,24 @@ For the platform's single-host/single-OSD datastore, set `osd_pool_default_size:
 
 IMPORTANT: If you enable `ceph_rgw_ldap_enabled: true` (`ldaps://` `ceph_rgw_ldap_uri`, `ceph_rgw_ldap_bind_dn`, `ceph_rgw_ldap_search_dn`), declare those variables cluster-wide across all Ceph daemon plays so later phases rendering `ceph.conf` preserve the RGW LDAP settings.
 
-=== 2. Execute the Ordered Preparation & Daemon Phases
+=== 2. Execute the Hybrid Deployment Playbook
 
-Create a Ceph deployment playbook executing the preparation role followed by each daemon phase in dependency order (`rgws` and `nfss` run with `serial: 1`, with `nfss` after `rgws` in the same playbook run):
+Import the reusable deployment playbook. It runs common preparation, then opts
+into `ceph_core_orchestration: true` for one linear core play targeting
+`ceph:mons:mgrs:osds:mdss`. The role dispatches bootstrap, monitors, managers,
+OSDs, and metadata servers in dependency order, with handler flushes between
+phases. RGW and NFS remain separate plays targeting `rgws` and `nfss`, each with
+`serial: 1`, and RGW completes before NFS starts:
 
 [source,yaml]
 ----
-- name: Prepare LVM OSDs and CRUSH rules
-  hosts: ceph
-  roles:
-    - role: tcharl.ceph
-
-- name: Bootstrap Podman and Ceph facts
-  hosts: ceph
-  become: true
-  tasks:
-    - ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: bootstrap.yml
-
-- name: Deploy Monitors, Managers, OSDs, and MDS
-  hosts: mons
-  become: true
-  tasks:
-    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: mons.yml }
-
-- name: Deploy Managers
-  hosts: mgrs
-  become: true
-  tasks:
-    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: mgrs.yml }
-
-- name: Deploy OSDs
-  hosts: osds
-  become: true
-  tasks:
-    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: osds.yml }
-
-- name: Deploy CephFS MDS
-  hosts: mdss
-  become: true
-  tasks:
-    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: mdss.yml }
-
-- name: Deploy FreeIPA S3 RADOS Gateways
-  hosts: rgws
-  become: true
-  serial: 1
-  tasks:
-    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: rgws.yml }
-
-- name: Deploy Kerberos NFS-Ganesha Gateways
-  hosts: nfss
-  become: true
-  serial: 1
-  tasks:
-    - ansible.builtin.include_role: { name: tcharl.ceph, tasks_from: nfss.yml }
+- name: Deploy Ceph cluster
+  ansible.builtin.import_playbook: roles/tcharl.ceph/playbooks/deploy.yml
 ----
+
+For a custom play, set `ceph_core_orchestration: true` explicitly. Without that
+opt-in, including `tcharl.ceph` directly retains the preparation-only behavior;
+it does not deploy core daemons.
 
 To automount the resulting Kerberos NFSv4 exports on client hosts with `tcharl.nfs_client`, set `nfs_mountpoints[].host` to the `nfss` gateway FQDN and `mountpoints[].remote` to the export's `pseudo_path` (e.g. `/shared-files`).
 

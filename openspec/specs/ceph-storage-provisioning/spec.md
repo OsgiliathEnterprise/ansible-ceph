@@ -97,6 +97,13 @@ When the compatibility setting is enabled, the NFS gateway SHALL start Ganesha, 
 - **WHEN** the Molecule NFS gateway is reconverged with unchanged inputs
 - **THEN** the Ganesha configuration remains stable and the Kerberos, export, client-restriction, and pool policies remain intact
 
+### Requirement: CephFS-only NFS gateways start without RGW keyrings
+The NFS gateway SHALL start and remain running when `ceph_exports` declares only CephFS NFS exports, without requiring an RGW export or an RGW CephX keyring.
+
+#### Scenario: CephFS-only gateway converges
+- **WHEN** a containerized NFS gateway declares a CephFS export and no RGW export
+- **THEN** Ganesha starts, listens on port 2049, and reconvergence preserves the export and Kerberos policy without creating an RGW CephX principal
+
 ### Requirement: Molecule NFS round-trip verification checks actual export contents
 The Molecule NFS round-trip check SHALL verify that the parent export contains each newly created directory and that each created file is listed in its parent directory. It SHALL NOT require a newly created directory to contain an entry named after itself.
 

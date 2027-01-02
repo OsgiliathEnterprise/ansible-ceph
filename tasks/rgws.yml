@@ -33,6 +33,7 @@
     tasks_from: pre_requisite.yml
   when: groups.get(mon_group_name, []) | length == 0
 
+# This file remains in the rgws-only serial play, keeping run_once group-scoped.
 - name: Gateways | create gateway pools
   ansible.builtin.import_role:
     name: ceph-rgw

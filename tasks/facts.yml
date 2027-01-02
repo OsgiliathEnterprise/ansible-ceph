@@ -4,3 +4,13 @@
     ceph_host_fqdn: "{{ hostname | default(inventory_hostname) }}"
     ceph_nfs_principal: "nfs/{{ hostname | default(inventory_hostname) }}"
     ceph_rgw_principal: "HTTP/{{ hostname | default(inventory_hostname) }}"
+    ceph_nfs_rgw_keyring_path: "{{ '/var/lib/ceph/radosgw/' ~ cluster ~ '-rgw.' ~ ansible_facts['hostname'] ~ '/keyring' }}"
+
+- name: Facts | derive OSD hosts active in the current play
+  ansible.builtin.set_fact:
+    ceph_osd_group_hosts: "{{ groups.get(osd_group_name, []) }}"
+    ceph_osd_play_hosts: "{{ groups.get(osd_group_name, []) | intersect(ansible_play_hosts_all) | sort }}"
+
+- name: Facts | select the OSD finalization host
+  ansible.builtin.set_fact:
+    ceph_osd_finalization_host: "{{ ceph_osd_play_hosts | last | default('') }}"

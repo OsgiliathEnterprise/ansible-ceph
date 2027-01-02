@@ -11,11 +11,23 @@ defaults to `false`. Setting it to `true` renders Ganesha's
 `PR_SET_IO_FLUSHER` returns `EPERM`. This can disable the IO-flusher protection and
 should be enabled only after reviewing that trade-off; Molecule opts in explicitly.
 
+`ceph_core_orchestration` defaults to `false`; only the reusable deployment
+playbook enables it for the core play. The canonical group variables below
+retain the upstream Ceph inventory names.
+
 // BEGIN AUTO-GENERATED: variables:tcharl.ceph -- do not edit between markers
 [cols="2,2,3",options="header"]
 |===
 |Variable |Default |Comment
 
+|`ceph_core_orchestration` |`false` |Opt in to core-phase dispatch only from the reusable deployment playbook.
+|`ceph_group_name` |`ceph` |Canonical inventory groups, matching the upstream ceph-defaults names.
+|`mon_group_name` |`mons` |-
+|`mgr_group_name` |`mgrs` |-
+|`osd_group_name` |`osds` |-
+|`mds_group_name` |`mdss` |-
+|`rgw_group_name` |`rgws` |-
+|`nfs_group_name` |`nfss` |-
 |`role_prerequisite_packages` |`(nested block)` |Host packages installed by tasks/prerequisites.yml.
 |`role_prerequisite_pip_modules` |`(nested block)` |Pip modules installed by tasks/prerequisites.yml.
 |`ceph_image_registry` |`quay.io` |Use explicit versions for all Ceph daemon images.

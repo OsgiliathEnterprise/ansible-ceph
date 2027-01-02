@@ -1,5 +1,5 @@
 ---
-- name: Firewall | derive zone port rules for active Ceph daemon groups
+- name: Firewall | derive zone rules for active Ceph daemon groups
   ansible.builtin.set_fact:
     ceph_firewalld_zones: >-
       {%- set zones = {} -%}
@@ -7,50 +7,57 @@
       {%- set ns = namespace(source_bound=false) -%}
       {%- set role_specs = [
         {
-          'active': (mon_group_name | default('mons')) in group_names,
+          'active': (mon_group_name) in group_names,
           'zone': ceph_mon_firewall_zone,
+          'services': ['ceph-mon'],
           'ports': [3300, 6789],
           'ranges': []
         },
         {
-          'active': (mgr_group_name | default('mgrs')) in group_names,
+          'active': (mgr_group_name) in group_names,
           'zone': ceph_mgr_firewall_zone,
+          'services': ['ceph'],
           'ports': [],
           'ranges': ['6800-7300']
         },
         {
-          'active': (osd_group_name | default('osds')) in group_names,
+          'active': (osd_group_name) in group_names,
           'zone': ceph_osd_firewall_zone,
+          'services': ['ceph'],
           'ports': [],
           'ranges': ['6800-7300']
         },
         {
-          'active': (mds_group_name | default('mdss')) in group_names,
+          'active': (mds_group_name) in group_names,
           'zone': ceph_mds_firewall_zone,
+          'services': ['ceph'],
           'ports': [],
           'ranges': ['6800-7300']
         },
         {
-          'active': (rgw_group_name | default('rgws')) in group_names,
+          'active': (rgw_group_name) in group_names,
           'zone': ceph_rgw_firewall_zone,
+          'services': [],
           'ports': [ceph_rgw_https_port | int],
           'ranges': []
         },
         {
-          'active': (nfs_group_name | default('nfss')) in group_names,
+          'active': (nfs_group_name) in group_names,
           'zone': ceph_nfs_firewall_zone,
+          'services': ['nfs'],
           'ports': [2049, 111],
           'ranges': []
         }
       ] -%}
       {%- for spec in role_specs if spec.active -%}
-        {%- set entry = zones.get(spec.zone, {'ports': [], 'ranges': [], 'sources': []}) -%}
+        {%- set entry = zones.get(spec.zone, {'services': [], 'ports': [], 'ranges': [], 'sources': []}) -%}
         {%- set bind_sources = (sources if (spec.zone != 'public' and not ns.source_bound) else []) -%}
         {%- if bind_sources | length > 0 -%}
           {%- set ns.source_bound = true -%}
         {%- endif -%}
         {%- set _ = zones.update({
           spec.zone: {
+            'services': (entry.services + spec.services) | unique | list,
             'ports': (entry.ports + spec.ports) | unique | list,
             'ranges': (entry.ranges + spec.ranges) | unique | list,
             'sources': (entry.sources + bind_sources) | unique | list
@@ -60,6 +67,13 @@
       {%- set rendered = [] -%}
       {%- for zname, zdata in zones.items() -%}
         {%- set zobj = {'name': zname} -%}
+        {%- if zdata.services | length > 0 -%}
+          {%- set ns_svc = namespace(items=[]) -%}
+          {%- for svc in zdata.services -%}
+            {%- set _ = ns_svc.items.append({'service': svc}) -%}
+          {%- endfor -%}
+          {%- set _ = zobj.update({'enabled_services': ns_svc.items}) -%}
+        {%- endif -%}
         {%- if zdata.sources | length > 0 -%}
           {%- set ns_src = namespace(items=[]) -%}
           {%- for s in zdata.sources -%}

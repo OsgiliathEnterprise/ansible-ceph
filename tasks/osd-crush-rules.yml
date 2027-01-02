@@ -5,7 +5,7 @@
 
 - name: OSD CRUSH | collect declared classes across OSD hosts
   ansible.builtin.include_tasks: osd-crush-host.yml
-  loop: "{{ groups[osd_group_name | default('osds')] | default([]) }}"
+  loop: "{{ groups.get(osd_group_name, []) }}"
   loop_control:
     loop_var: ceph_crush_osd_host
 

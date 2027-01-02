@@ -3,14 +3,14 @@
   ansible.builtin.include_role:
     name: tcharl.ansible_securehost
   vars:
-    idm_client_group: ceph
+    idm_client_group: "{{ ceph_group_name }}"
   when: standalone_role | default(true) | bool
 
 - name: Requirements | configure Ceph DNS
   ansible.builtin.include_role:
     name: tcharl.ansible_nameserver
   vars:
-    idm_client_group: ceph
+    idm_client_group: "{{ ceph_group_name }}"
   when: standalone_role | default(true) | bool
 
 - name: Requirements | provision OSD logical volumes
@@ -19,5 +19,5 @@
   vars:
     lvm_groups: "{{ ceph_volume_lvm_groups }}"
   when:
-    - osd_group_name | default('osds') in group_names
+    - osd_group_name in group_names
     - manage_lvm | default(false) | bool

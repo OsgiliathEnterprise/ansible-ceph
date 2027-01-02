@@ -6,7 +6,7 @@
         (
           [{
             'name': 'client.rgw.' ~ ansible_facts['hostname'],
-            'path': '/var/lib/ceph/radosgw/' ~ cluster ~ '-rgw.' ~ ansible_facts['hostname'] ~ '/keyring',
+            'path': ceph_nfs_rgw_keyring_path,
             'caps': {
               'mon': 'allow r',
               'osd': 'allow rwx tag rgw *=*'
@@ -33,6 +33,25 @@
   loop: "{{ ceph_nfs_keyrings | product([inventory_hostname, groups[mon_group_name][0]] | unique | list) | list }}"
   loop_control:
     label: "{{ item.0.name }} on {{ item.1 }}"
+
+- name: NFS prerequisites | create RGW keyring mount directory for CephFS-only gateways
+  ansible.builtin.file:
+    path: "{{ ceph_nfs_rgw_keyring_path | dirname }}"
+    state: directory
+    owner: "{{ ceph_uid }}"
+    group: "{{ ceph_uid }}"
+    mode: "0755"
+  when: not (ceph_nfs_has_rgw_exports | default(false) | bool)
+
+- name: NFS prerequisites | create empty RGW keyring mount source for CephFS-only gateways
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ ceph_nfs_rgw_keyring_path }}"
+    owner: "{{ ceph_uid }}"
+    group: "{{ ceph_uid }}"
+    mode: "0600"
+    force: false
+  when: not (ceph_nfs_has_rgw_exports | default(false) | bool)
 
 - name: NFS prerequisites | create gateway CephX keys
   ceph_key:

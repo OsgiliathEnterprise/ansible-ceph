@@ -15,7 +15,7 @@ include::partial$pitch.adoc[]
 
 image::architecture.svg[tcharl.ceph containerized daemons, CRUSH rules, S3 RGW, and NFS-Ganesha pipeline]
 
-`tcharl.ceph` bridges `tcharl.ansible_volumes` raw LVM declarations (`ceph_osd: true`) to staged, group-scoped `ceph-ansible` Podman phases (`bootstrap.yml` → `mons.yml` → `mgrs.yml` → `osds.yml` → `mdss.yml` → `rgws.yml` → `nfss.yml`). See xref:what/explanation/podman-daemons-crush-rgw-ganesha-architecture.adoc[Containerized Daemons, CRUSH Rules, RGW & Ganesha Architecture].
+`tcharl.ceph` bridges `tcharl.ansible_volumes` raw LVM declarations (`ceph_osd: true`) to the reusable playbook's hybrid flow: one opt-in, linear core play with group-scoped daemon dispatch (`bootstrap.yml` → `mons.yml` → `mgrs.yml` → `osds.yml` → `mdss.yml`), followed by separate serial RGW and NFS plays (`rgws.yml` → `nfss.yml`). The default role entry point remains preparation-only. See xref:what/explanation/podman-daemons-crush-rgw-ganesha-architecture.adoc[Containerized Daemons, CRUSH Rules, RGW & Ganesha Architecture].
 
 == How — Quick Usage & Configuration
 

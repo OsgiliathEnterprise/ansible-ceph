@@ -4,11 +4,15 @@ Deploys a Ceph cluster exposing S3 (RGW) and NFS (Ganesha) mountpoints
 
 ## Usage
 
-The role deploys Ceph components across inventory groups via the reusable
-`playbooks/deploy.yml` playbook (`ceph`, `mons`, `mgrs`, `osds`, `mdss`,
-`rgws`, `nfss`). The default role entry point prepares dependencies and
-validates OSD declarations; import `playbooks/deploy.yml` to deploy the full
-cluster:
+The default role entry point (`tasks/main.yml`) prepares dependencies and
+validates OSD declarations without deploying core daemons;
+`ceph_core_orchestration` defaults to `false`. Import `playbooks/deploy.yml`
+for full cluster deployment. The playbook opts into
+`ceph_core_orchestration: true` only for its linear core play
+(`ceph:mons:mgrs:osds:mdss`), which dispatches bootstrap, monitors, managers,
+OSDs, and metadata servers in that order with handler flushes between phases.
+RGW and NFS then run in separate plays targeting `rgws` and `nfss`, each with
+`serial: 1`, in that order:
 
 ```yaml
 - name: Deploy Ceph cluster
@@ -20,6 +24,11 @@ Or install from Galaxy:
 ```bash
 ansible-galaxy role install tcharl.ceph
 ```
+
+For a custom play, set `ceph_core_orchestration: true` explicitly to enable the
+core dispatcher. Direct role inclusion without that opt-in remains
+preparation-only. The canonical inventory group variables default to `ceph`,
+`mons`, `mgrs`, `osds`, `mdss`, `rgws`, and `nfss`.
 
 ### OSD logical volumes
 

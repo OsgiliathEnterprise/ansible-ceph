@@ -1,64 +1,17 @@
 ---
 # Reusable full-cluster Ceph deployment playbook.
-# Deploys Ceph components in strict dependency order following the inventory
-# groups: ceph, mons, mgrs, osds, mdss, rgws, nfss.
-- name: Prepare Ceph hosts and validate OSD volumes
-  hosts: ceph
+# Core phases are dispatched by the role in one linear play. RGW and NFS
+# remain separate serial plays to preserve gateway ordering and handoff.
+- name: Prepare and deploy Ceph core cluster
+  hosts: ceph:mons:mgrs:osds:mdss
+  strategy: linear
   any_errors_fatal: true
+  vars:
+    ceph_core_orchestration: true
   tasks:
-    - name: Run Ceph host preparation and OSD volume validation
+    - name: Run Ceph core preparation and deployment phases
       ansible.builtin.include_role:
         name: tcharl.ceph
-
-- name: Bootstrap Ceph hosts
-  hosts: ceph
-  become: true
-  any_errors_fatal: true
-  tasks:
-    - name: Run Ceph bootstrap
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: bootstrap.yml
-
-- name: Deploy Ceph monitors
-  hosts: mons
-  become: true
-  any_errors_fatal: true
-  tasks:
-    - name: Run monitor phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: mons.yml
-
-- name: Deploy Ceph managers
-  hosts: mgrs
-  become: true
-  any_errors_fatal: true
-  tasks:
-    - name: Run manager phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: mgrs.yml
-
-- name: Deploy Ceph OSDs
-  hosts: osds
-  become: true
-  any_errors_fatal: true
-  tasks:
-    - name: Run OSD phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: osds.yml
-
-- name: Deploy Ceph metadata servers
-  hosts: mdss
-  become: true
-  any_errors_fatal: true
-  tasks:
-    - name: Run metadata server phase
-      ansible.builtin.include_role:
-        name: tcharl.ceph
-        tasks_from: mdss.yml
 
 - name: Deploy Ceph RADOS gateways
   hosts: rgws

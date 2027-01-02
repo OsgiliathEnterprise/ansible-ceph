@@ -1,0 +1,227 @@
+---
+# Focused, local checks for the public dispatcher contract. The Molecule
+# convergence remains the integration test for the actual Ceph task files.
+- name: Verify monitor and OSD host dispatch selection
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ceph_core_orchestration: true
+    group_names: [ceph, mons, osds]
+    mon_group_name: mons
+    mgr_group_name: mgrs
+    osd_group_name: osds
+    mds_group_name: mdss
+    selected_phases: >-
+      {{ (['bootstrap.yml'] if (ceph_core_orchestration | bool) else []) +
+         (['mons.yml'] if (ceph_core_orchestration | bool and mon_group_name in group_names) else []) +
+         (['mgrs.yml'] if (ceph_core_orchestration | bool and mgr_group_name in group_names) else []) +
+         (['osds.yml'] if (ceph_core_orchestration | bool and osd_group_name in group_names) else []) +
+         (['mdss.yml'] if (ceph_core_orchestration | bool and mds_group_name in group_names) else []) }}
+  tasks:
+    - name: Require only bootstrap, monitor, and OSD phases
+      ansible.builtin.assert:
+        that:
+          - selected_phases == ['bootstrap.yml', 'mons.yml', 'osds.yml']
+
+- name: Verify manager and metadata-server host dispatch selection
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ceph_core_orchestration: true
+    group_names: [ceph, mgrs, mdss]
+    mon_group_name: mons
+    mgr_group_name: mgrs
+    osd_group_name: osds
+    mds_group_name: mdss
+    selected_phases: >-
+      {{ (['bootstrap.yml'] if (ceph_core_orchestration | bool) else []) +
+         (['mons.yml'] if (ceph_core_orchestration | bool and mon_group_name in group_names) else []) +
+         (['mgrs.yml'] if (ceph_core_orchestration | bool and mgr_group_name in group_names) else []) +
+         (['osds.yml'] if (ceph_core_orchestration | bool and osd_group_name in group_names) else []) +
+         (['mdss.yml'] if (ceph_core_orchestration | bool and mds_group_name in group_names) else []) }}
+  tasks:
+    - name: Require only bootstrap, manager, and metadata-server phases
+      ansible.builtin.assert:
+        that:
+          - selected_phases == ['bootstrap.yml', 'mgrs.yml', 'mdss.yml']
+
+- name: Verify default role inclusion remains preparation-only
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ceph_core_orchestration: false
+    group_names: [ceph, mons, mgrs, osds, mdss]
+    mon_group_name: mons
+    mgr_group_name: mgrs
+    osd_group_name: osds
+    mds_group_name: mdss
+    selected_phases: >-
+      {{ (['bootstrap.yml'] if (ceph_core_orchestration | bool) else []) +
+         (['mons.yml'] if (ceph_core_orchestration | bool and mon_group_name in group_names) else []) +
+         (['mgrs.yml'] if (ceph_core_orchestration | bool and mgr_group_name in group_names) else []) +
+         (['osds.yml'] if (ceph_core_orchestration | bool and osd_group_name in group_names) else []) +
+         (['mdss.yml'] if (ceph_core_orchestration | bool and mds_group_name in group_names) else []) }}
+  tasks:
+    - name: Require no core deployment phases
+      ansible.builtin.assert:
+        that:
+          - selected_phases == []
+
+- name: Verify dispatcher structure and handler boundaries
+  hosts: localhost
+  gather_facts: false
+  vars:
+    main_tasks: "{{ lookup('file', playbook_dir ~ '/../tasks/main.yml') | from_yaml }}"
+    expected_task_names:
+      - Prerequisites
+      - Validate and translate OSD logical volumes
+      - Collect cluster OSD classes and CRUSH rules
+      - Requirements
+      - Core | flush handlers after preparation
+      - Core | bootstrap Ceph hosts
+      - Core | flush handlers after bootstrap
+      - Core | deploy monitors
+      - Core | flush handlers after monitors
+      - Core | deploy managers
+      - Core | flush handlers after managers
+      - Core | deploy OSDs
+      - Core | flush handlers after OSDs
+      - Core | deploy metadata servers
+      - Core | flush handlers after metadata servers
+  tasks:
+    - name: Require the ordered core phases and flush boundaries
+      ansible.builtin.assert:
+        that:
+          - main_tasks | map(attribute='name') | list == expected_task_names
+
+- name: Create synthetic Ceph inventory hosts
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add OSD and non-OSD local hosts
+      ansible.builtin.add_host:
+        name: "{{ item.host_name }}"
+        ansible_connection: local
+        groups: "{{ item.groups }}"
+      loop:
+        - host_name: osd-1
+          groups: [ceph, osds]
+        - host_name: osd-2
+          groups: [ceph, osds]
+        - host_name: mon-1
+          groups: [ceph, mons]
+        - host_name: rgw-1
+          groups: [ceph, rgws]
+        - host_name: rgw-2
+          groups: [ceph, rgws]
+
+- name: Verify OSD derivations ignore non-OSD play hosts
+  hosts: osd-1:osd-2:mon-1
+  gather_facts: false
+  vars:
+    osd_group_name: osds
+  tasks:
+    - name: Derive OSD host facts from the inventory group
+      ansible.builtin.import_tasks: ../tasks/facts.yml
+
+    - name: Require OSD-only active hosts and finalization
+      ansible.builtin.assert:
+        that:
+          - ceph_osd_group_hosts == ['osd-1', 'osd-2']
+          - ceph_osd_play_hosts == ['osd-1', 'osd-2']
+          - ceph_osd_finalization_host == 'osd-2'
+          - ansible_play_hosts_all | last == 'mon-1'
+          - ceph_osd_finalization_host != (ansible_play_hosts_all | last)
+
+- name: Verify an empty OSD play intersection has no finalizer
+  hosts: mon-1
+  gather_facts: false
+  vars:
+    osd_group_name: osds
+  tasks:
+    - name: Derive OSD host facts with no active OSD host
+      ansible.builtin.import_tasks: ../tasks/facts.yml
+
+    - name: Require an empty active list and finalizer
+      ansible.builtin.assert:
+        that:
+          - ceph_osd_play_hosts == []
+          - ceph_osd_finalization_host == ''
+
+- name: Verify monitor run_once selection in a mixed play
+  hosts: mon-1:osd-1:osd-2
+  gather_facts: false
+  vars:
+    ceph_core_orchestration: true
+    mon_group_name: mons
+  tasks:
+    - name: Include the monitor probe only on monitor hosts
+      ansible.builtin.include_tasks:
+        file: dispatch-run-once-probe.yml
+      when:
+        - ceph_core_orchestration | bool
+        - mon_group_name in group_names
+      vars:
+        probe_phase: mons.yml
+
+    - name: Require the once action on the monitor member
+      ansible.builtin.assert:
+        that:
+          - probe_host.msg == 'mons.yml host mon-1'
+          - probe_once.msg == 'mons.yml once mon-1'
+      when: inventory_hostname == 'mon-1'
+
+    - name: Require non-monitor hosts to skip the monitor include
+      ansible.builtin.assert:
+        that:
+          - probe_host is not defined
+      when: inventory_hostname != 'mon-1'
+
+- name: Verify OSD run_once selection in a mixed play
+  hosts: osd-1:osd-2:rgw-1
+  gather_facts: false
+  vars:
+    ceph_core_orchestration: true
+    osd_group_name: osds
+  tasks:
+    - name: Include the OSD probe only on OSD hosts
+      ansible.builtin.include_tasks:
+        file: dispatch-run-once-probe.yml
+      when:
+        - ceph_core_orchestration | bool
+        - osd_group_name in group_names
+      vars:
+        probe_phase: osds.yml
+
+    - name: Require the once action on the first OSD member
+      ansible.builtin.assert:
+        that:
+          - probe_host.msg == ('osds.yml host ' ~ inventory_hostname)
+          - probe_once.msg == 'osds.yml once osd-1'
+      when: inventory_hostname in ['osd-1', 'osd-2']
+
+    - name: Require the non-OSD host to skip the OSD include
+      ansible.builtin.assert:
+        that:
+          - probe_host is not defined
+      when: inventory_hostname == 'rgw-1'
+
+- name: Verify gateway run_once remains serial and group-scoped
+  hosts: rgw-1:rgw-2
+  serial: 1
+  gather_facts: false
+  vars:
+    rgw_group_name: rgws
+  tasks:
+    - name: Include the gateway probe only on gateway hosts
+      ansible.builtin.include_tasks:
+        file: dispatch-run-once-probe.yml
+      when: rgw_group_name in group_names
+      vars:
+        probe_phase: rgws.yml
+
+    - name: Require the once action in each serial batch
+      ansible.builtin.assert:
+        that:
+          - probe_host.msg == ('rgws.yml host ' ~ inventory_hostname)
+          - probe_once.msg == ('rgws.yml once ' ~ inventory_hostname)

@@ -2,10 +2,10 @@
 - name: NFS exports | require a provisioned RGW bucket
   ansible.builtin.assert:
     that:
-      - groups.get('rgws', []) | length > 0
-      - hostvars[groups['rgws'][0]].ceph_s3_bucket_specs is defined
-      - item.s3_bucket in hostvars[groups['rgws'][0]].ceph_s3_bucket_specs
-      - hostvars[groups['rgws'][0]].ceph_s3_user_credentials is defined
+      - groups.get(rgw_group_name, []) | length > 0
+      - hostvars[groups[rgw_group_name][0]].ceph_s3_bucket_specs is defined
+      - item.s3_bucket in hostvars[groups[rgw_group_name][0]].ceph_s3_bucket_specs
+      - hostvars[groups[rgw_group_name][0]].ceph_s3_user_credentials is defined
     fail_msg: "NFS RGW export {{ item.export_name }} requires a provisioned S3 bucket and its owner credentials."
   loop: "{{ ceph_nfs_exports | selectattr('backend', 'defined') | selectattr('backend', 'equalto', 'rgw') | list }}"
   loop_control:

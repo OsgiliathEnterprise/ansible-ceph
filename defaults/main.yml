@@ -1,6 +1,18 @@
 ---
 # Defaults for tcharl.ceph.
 
+# Opt in to core-phase dispatch only from the reusable deployment playbook.
+ceph_core_orchestration: false
+
+# Canonical inventory groups, matching the upstream ceph-defaults names.
+ceph_group_name: ceph
+mon_group_name: mons
+mgr_group_name: mgrs
+osd_group_name: osds
+mds_group_name: mdss
+rgw_group_name: rgws
+nfs_group_name: nfss
+
 # Host packages installed by tasks/prerequisites.yml.
 role_prerequisite_packages: []
 

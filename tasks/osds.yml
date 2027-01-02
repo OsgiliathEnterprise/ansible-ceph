@@ -4,7 +4,7 @@
 
 - name: OSDs | determine whether OSDs are being added incrementally
   ansible.builtin.set_fact:
-    add_osd: "{{ groups[osd_group_name] | length != ansible_play_hosts_all | length }}"
+    add_osd: "{{ ceph_osd_group_hosts | length != ceph_osd_play_hosts | length }}"
 
 - name: OSDs | select monitor container commands
   ansible.builtin.set_fact:
@@ -86,7 +86,7 @@
   ansible.builtin.set_fact:
     ceph_osd_any_needs_prepare: >-
       {{
-        ansible_play_hosts_all
+        ceph_osd_play_hosts
         | map('extract', hostvars, 'ceph_osd_needs_prepare')
         | select('defined')
         | map('bool')
@@ -143,7 +143,7 @@
     - ceph_osd_any_needs_prepare | bool
     - not rolling_update | default(false) | bool
     - not switch_to_containers | default(false) | bool
-    - inventory_hostname == ansible_play_hosts_all | last
+    - inventory_hostname == ceph_osd_finalization_host
 
 - name: OSDs | wait for all OSDs to be up
   ansible.builtin.command: "{{ hostvars[groups[mon_group_name][0]]['container_exec_cmd'] | default('') }} ceph --cluster {{ cluster }} osd stat -f json"
@@ -157,7 +157,7 @@
     - (wait_for_all_osds_up.stdout | default('{}', true) | from_json)["num_osds"] == (wait_for_all_osds_up.stdout | default('{}', true) | from_json)["num_up_osds"]
   when:
     - not ansible_check_mode
-    - inventory_hostname == ansible_play_hosts_all | last
+    - inventory_hostname == ceph_osd_finalization_host
 
 - name: OSDs | configure CRUSH rules
   ansible.builtin.import_role:

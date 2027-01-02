@@ -1,0 +1,11 @@
+---
+- name: Probe phase host
+  ansible.builtin.debug:
+    msg: "{{ probe_phase }} host {{ inventory_hostname }}"
+  register: probe_host
+
+- name: Probe phase once
+  ansible.builtin.debug:
+    msg: "{{ probe_phase }} once {{ inventory_hostname }}"
+  run_once: true
+  register: probe_once
